@@ -241,3 +241,6 @@ th.money { text-align: right; }
   .doc { padding: 24px; margin: 16px; }
 }
 "###
+
+/// The favicon: the mark from the site header, as one square SVG.
+pub const FAVICON: str = r###"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1f3a5f"/><path d="M20 16v32M20 32l20-16M20 32l20 16" stroke="#fbfaf7" stroke-width="6" stroke-linecap="square" fill="none"/></svg>"###

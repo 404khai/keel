@@ -1,0 +1,152 @@
+/// HTTP tests: the real router and app, driven in memory with no socket.
+///
+/// These cover what a person sees — status codes, redirects, the CSRF gate, the share link — over
+/// the same `pkg/http` pipeline the binary runs.
+namespace keel.http_tests
+
+const FORM: str = "application/x-www-form-urlencoded"
+
+fn signed_in() -> keel.web.auth.Session needs { sql.Db, std.sys.Random, std.sys.Env, std.sys.Clock } {
+    let salt: Vec<u8> = std.sys.Random.bytes(16u64) catch { _ => [] }
+    let digest: str = keel.web.auth.digest_password("correct-horse-battery", salt) ?? ""
+    let now: str = keel.db.now()
+    let email: str = "me@studio.test"
+    let _ = sql"INSERT INTO users(email, digest, created_at) VALUES($email, $digest, $now)".exec() catch { _ => 0i64 }
+    let user: Option<i64> = sql"SELECT id FROM users WHERE email = $email".scalar_opt<i64>() catch { _ => .None }
+    let id: i64 = match user {
+        .Some(v) => v,
+        .None => 0i64,
+    }
+    match keel.web.auth.open_session(id) {
+        .Some(v) => v,
+        .None => keel.web.auth.Session { sid: "", user_id: id, email: "me@studio.test", csrf: "" },
+    }
+}
+
+fn cookie_header(session: keel.web.auth.Session) -> str needs { sql.Db, std.sys.Random, std.sys.Env } {
+    let value: str = keel.web.auth.cookie_value(session.sid)
+    let parts: Vec<str> = std.text.split(value, ";")
+    if parts.len() == 0u64 { return "" }
+    parts[0].clone()
+}
+
+test "the public pages answer without a session" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory } {
+            keel.db.migrate()?
+            provide { keel.web.app.App(0u64) } {
+                let health: http.TestRes = http.call_req(http.TestReq.get("/healthz"))
+                assert health.status == 200u16
+                assert health.body_text()? == "ok\n"
+
+                let landing: http.TestRes = http.call_req(http.TestReq.get("/"))
+                assert landing.status == 200u16
+                assert std.text.contains(landing.body_text()?, "The back office for a studio of one")
+
+                let css: http.TestRes = http.call_req(http.TestReq.get("/assets/keel.css"))
+                assert css.status == 200u16
+                assert std.text.contains(css.body_text()?, "--accent")
+
+                let metrics: http.TestRes = http.call_req(http.TestReq.get("/metrics"))
+                assert metrics.status == 200u16
+                assert std.text.contains(metrics.body_text()?, "keel_build_info")
+
+                let missing: http.TestRes = http.call_req(http.TestReq.get("/nowhere"))
+                assert missing.status == 404u16
+            }
+        }
+    }
+}
+
+test "the desk redirects a stranger to the sign-in page" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory } {
+            keel.db.migrate()?
+            provide { keel.web.app.App(0u64) } {
+                let res: http.TestRes = http.call_req(http.TestReq.get("/admin"))
+                assert res.status == 303u16
+                assert http.TestRes.header(res, "Location") == .Some("/login")
+                let login: http.TestRes = http.call_req(http.TestReq.get("/login"))
+                assert login.status == 200u16
+                assert std.text.contains(login.body_text()?, "Sign in to the desk.")
+            }
+        }
+    }
+}
+
+test "an enquiry is stored and a barer of the token can read its invoice" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory } {
+            keel.db.migrate()?
+            provide { keel.web.app.App(0u64) } {
+                let form: http.TestRes = http.call_req(http.TestReq.post("/contact").header("Content-Type", FORM).body_text("name=Grace+Hopper&email=grace%40example.com&message=We+need+a+site.&company_site="))
+                assert form.status == 201u16
+                assert keel.store.lead_count()? == 1i64
+
+                // A filled honeypot reads as a normal answer and writes nothing.
+                let junk: http.TestRes = http.call_req(http.TestReq.post("/contact").header("Content-Type", FORM).body_text("name=Bot&email=bot%40example.com&message=hello&company_site=http%3A%2F%2Fspam"))
+                assert junk.status == 200u16
+                assert keel.store.lead_count()? == 1i64
+
+                let bad_email: http.TestRes = http.call_req(http.TestReq.post("/contact").header("Content-Type", FORM).body_text("name=Ada&email=ada%40example&message=Hello+there&company_site="))
+                assert bad_email.status == 200u16
+
+                let unknown: http.TestRes = http.call_req(http.TestReq.get("/invoice/000000000000000000000000"))
+                assert unknown.status == 404u16
+            }
+        }
+    }
+}
+
+test "the desk works end to end with a session and a CSRF token" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory } {
+            keel.db.migrate()?
+            provide { keel.web.app.App(0u64) } {
+                let session: keel.web.auth.Session = signed_in()
+                let cookie: str = cookie_header(session)
+
+                let dash: http.TestRes = http.call_req(http.TestReq.get("/admin").header("Cookie", cookie.clone()))
+                assert dash.status == 200u16
+                assert std.text.contains(dash.body_text()?, "Outstanding")
+
+                let client: http.TestRes = http.call_req(http.TestReq.post("/admin/clients").header("Cookie", cookie.clone()).header("Content-Type", FORM).body_text("csrf=${session.csrf}&name=Ada+Lovelace&company=Analytical+Engines&email=ada%40example.com&address=12+Baker+Street&notes="))
+                assert client.status == 303u16
+
+                let no_token: http.TestRes = http.call_req(http.TestReq.post("/admin/clients").header("Cookie", cookie.clone()).header("Content-Type", FORM).body_text("name=Ada&email=ada%40example.com"))
+                assert no_token.status == 400u16
+                assert keel.store.clients_all()?.len() == 1u64
+
+                let clients: Vec<keel.store.ClientRow> = keel.store.clients_all()?
+                let client_id: i64 = clients.get(0u64)?.id
+                let invoice: http.TestRes = http.call_req(http.TestReq.post("/admin/invoices").header("Cookie", cookie.clone()).header("Content-Type", FORM).body_text("csrf=${session.csrf}&client_id=${client_id}&number=2026-0001&issued_on=2026-03-12&due_on=2026-04-11&currency=USD&tax=8.25&notes=Thanks&desc_1=Brand+identity&qty_1=1&price_1=4500.00&desc_2=Site+design&qty_2=2.5&price_2=1200"))
+                assert invoice.status == 303u16
+
+                let summaries: Vec<keel.store.InvoiceSummary> = keel.store.invoices_all()?
+                assert summaries.len() == 1u64
+                let first: keel.store.InvoiceSummary = summaries.get(0u64)?
+                assert first.subtotal == 750000i64
+
+                let pdf: http.TestRes = http.call_req(http.TestReq.get("/admin/invoices/1/pdf").header("Cookie", cookie.clone()))
+                assert pdf.status == 200u16
+                assert http.TestRes.content_type(pdf) == .Some("application/pdf")
+
+                let share: http.TestRes = http.call_req(http.TestReq.post("/admin/invoices/1/status").header("Cookie", cookie.clone()).header("Content-Type", FORM).body_text("csrf=${session.csrf}&status=sent"))
+                assert share.status == 303u16
+                let stored: keel.store.InvoiceRow = match keel.store.invoice(1i64)? {
+                    .Some(v) => v,
+                    .None => return,
+                }
+                assert stored.status == "sent"
+
+                let public: http.TestRes = http.call_req(http.TestReq.get("/invoice/${stored.share_token}"))
+                assert public.status == 200u16
+                assert std.text.contains(public.body_text()?, "USD 8,118.75")
+
+                let public_pdf: http.TestRes = http.call_req(http.TestReq.get("/invoice/${stored.share_token}/pdf"))
+                assert public_pdf.status == 200u16
+                assert public_pdf.body.len() > 1000u64
+            }
+        }
+    }
+}

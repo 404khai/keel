@@ -12,6 +12,7 @@ pub layer App(move started_ns: u64): http.App needs { sql.Db, std.sys.Clock, std
         b.add_endpoint(http.get_route("/metrics"), 5u32)?
         b.add_endpoint(http.get_route("/assets/keel.css"), 6u32)?
         b.add_endpoint(http.get_route("/robots.txt"), 7u32)?
+        b.add_endpoint(http.get_route("/favicon.svg"), 10u32)?
         b.add_endpoint(http.get_route("/invoice/{token}"), 8u32)?
         b.add_endpoint(http.get_route("/invoice/{token}/pdf"), 9u32)?
 
@@ -63,6 +64,7 @@ fn public(id: u32, req: http.Request, started_ns: u64) -> http.Response needs { 
         7u32 => http.Response.text(200u16, "User-agent: *\nDisallow: /admin\nDisallow: /invoice\n"),
         8u32 => keel.web.site.public_invoice(req),
         9u32 => keel.web.site.public_invoice_pdf(req),
+        10u32 => http.Response.text(200u16, keel.web.assets.FAVICON.clone()).with_content_type("image/svg+xml"),
         _ => http.Response.text(404u16, "not found"),
     }
 }

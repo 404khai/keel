@@ -9,6 +9,7 @@ pub fn start(mut b: http.HtmlBuf, title: str) {
     b.raw("<title>")
     b.text(title)
     b.raw("</title><link rel=\"stylesheet\" href=\"/assets/keel.css\">")
+    b.raw("<link rel=\"icon\" href=\"/favicon.svg\" type=\"image/svg+xml\">")
 }
 
 /// Closes the `<head>` and opens `<body>`.
