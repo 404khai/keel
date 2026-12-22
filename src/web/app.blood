@@ -36,6 +36,8 @@ pub layer App(move started_ns: u64): http.App needs { sql.Db, std.sys.Clock, std
         b.add_endpoint(http.get_route("/admin/leads.csv"), 68u32)?
         b.add_endpoint(http.get_route("/admin/settings"), 69u32)?
         b.add_endpoint(http.post_route("/admin/settings"), 70u32)?
+        b.add_endpoint(http.get_route("/admin/invoices/{id}/edit"), 71u32)?
+        b.add_endpoint(http.post_route("/admin/invoices/{id}"), 72u32)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -116,6 +118,14 @@ fn desk(id: u32, req: http.Request) -> http.Response needs { sql.Db, std.sys.Clo
         68u32 => keel.web.desk_leads.csv(),
         69u32 => keel.web.desk_settings.page(session, "", saved_param(req)),
         70u32 => keel.web.desk_settings.save(req, session),
+        71u32 => match keel.web.ui.param_id(req) {
+            .Some(invoice_id) => keel.web.desk_invoices.edit_page(session, invoice_id, ""),
+            .None => keel.web.ui.not_found_page(),
+        },
+        72u32 => match keel.web.ui.param_id(req) {
+            .Some(invoice_id) => keel.web.desk_invoices.save(req, session, invoice_id),
+            .None => keel.web.ui.not_found_page(),
+        },
         _ => http.Response.text(404u16, "not found"),
     }
 }

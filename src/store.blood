@@ -191,6 +191,20 @@ pub fn invoice_create(number: str, client_id: i64, status: str, issued_on: str, 
     })?
 }
 
+/// Rewrites an invoice's fields and replaces its lines in one transaction.
+pub fn invoice_update(id: i64, number: str, client_id: i64, issued_on: str, due_on: str, currency: str, tax_bps: i64, notes: str, lines: Vec<keel.invoice.Line>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        let _ = tx.exec(sql"UPDATE invoices SET number = $number, client_id = $client_id, issued_on = $issued_on, due_on = $due_on, currency = $currency, tax_bps = $tax_bps, notes = $notes WHERE id = $id")?
+        let _ = tx.exec(sql"DELETE FROM invoice_lines WHERE invoice_id = $id")?
+        let position: i64 = 0
+        for line in lines {
+            position += 1
+            let _ = tx.exec(sql"INSERT INTO invoice_lines(invoice_id, position, description, qty_milli, unit_cents) VALUES($id, $position, ${line.description}, ${line.qty_milli}, ${line.unit_cents})")?
+        }
+        0i64
+    })?;
+}
+
 pub fn invoice_set_status(id: i64, status: str, paid_on: str) needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE invoices SET status = $status, paid_on = $paid_on WHERE id = $id".exec()?
 }

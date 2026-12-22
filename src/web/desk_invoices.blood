@@ -128,19 +128,40 @@ fn read_form(req: http.Request) -> NewForm {
 }
 
 pub fn new_page(session: keel.web.auth.Session, form: NewForm, problem: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
+    editor(session, 0i64, form, problem)
+}
+
+/// The invoice form, held for a new invoice (`editing_id` 0) or an existing one.
+pub fn editor(session: keel.web.auth.Session, editing_id: i64, form: NewForm, problem: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
+    let editing: bool = editing_id > 0i64
     let clients: Vec<keel.store.ClientRow> = keel.store.clients_all() catch { _ => [] }
     let b: http.HtmlBuf = http.HtmlBuf.with_capacity(5120u64 + form.lines.len() * 220u64)
-    keel.web.ui.shell_open(mut b, "New invoice", "invoices", session)
-    keel.web.ui.page_head(mut b, "New invoice", "One client, the lines, and when it is due.")
-    b.raw("<a class=\"btn ghost\" href=\"/admin/invoices\">Cancel</a>")
+    keel.web.ui.shell_open(mut b, if editing { "Edit invoice" } else { "New invoice" }, "invoices", session)
+    keel.web.ui.page_head(mut b, if editing { "Edit invoice" } else { "New invoice" }, "One client, the lines, and when it is due.")
+    b.raw("<a class=\"btn ghost\" href=\"")
+    if editing {
+        b.raw("/admin/invoices/${editing_id}")
+    } else {
+        b.raw("/admin/invoices")
+    }
+    b.raw("\">Cancel</a>")
     keel.web.ui.page_head_end(mut b)
     keel.web.page.notice(mut b, problem, false)
+    if editing {
+        b.raw("<div class=\"notice\">Changes rewrite the invoice in place. The client's share link stays the same.</div>")
+    }
     if clients.len() == 0u64 {
         b.raw("<div class=\"card\"><p style=\"margin:0\">An invoice needs a client. <a href=\"/admin/clients/new\">Add one first</a>.</p></div>")
         keel.web.ui.shell_close(mut b, session)
         return http.Response.html(200u16, b.finish())
     }
-    b.raw("<form method=\"post\" action=\"/admin/invoices\" class=\"card\">")
+    b.raw("<form method=\"post\" action=\"")
+    if editing {
+        b.raw("/admin/invoices/${editing_id}")
+    } else {
+        b.raw("/admin/invoices")
+    }
+    b.raw("\" class=\"card\">")
     keel.web.ui.csrf_field(mut b, session.csrf)
     b.raw("<div class=\"grid-3\">")
     b.raw("<div class=\"field\"><label for=\"client_id\">Client</label><select id=\"client_id\" name=\"client_id\">")
@@ -187,77 +208,148 @@ pub fn new_page(session: keel.web.auth.Session, form: NewForm, problem: str) -> 
     b.raw("</tbody></table>")
     b.raw("<p class=\"hint\" style=\"margin-bottom:18px\">Leave the description empty to skip a row. Quantities may be fractional; prices are in the invoice currency.</p>")
     keel.web.ui.area_field(mut b, "notes", "Note on the invoice", form.notes, 3u64)
-    b.raw("<button class=\"btn primary\" type=\"submit\">Write the invoice</button>")
+    b.raw("<button class=\"btn primary\" type=\"submit\">")
+    b.text(if editing { "Save the invoice" } else { "Write the invoice" })
+    b.raw("</button>")
     b.raw("</form>")
     keel.web.ui.shell_close(mut b, session)
     http.Response.html(200u16, b.finish())
 }
 
-pub fn create(req: http.Request, session: keel.web.auth.Session) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
-    if !keel.web.app.csrf_ok(req, session) {
-        return keel.web.ui.failure("That form was missing its token. Reload the page and try again.")
-    }
-    let form: NewForm = read_form(req)
-    let fail: str = ""
+/// What a submitted form amounts to, or why it cannot be an invoice yet.
+struct Checked {
+    pub lines: Vec<keel.invoice.Line>,
+    pub tax_bps: i64,
+    pub problem: str,
+}
+
+fn check(form: NewForm) -> Checked {
+    let problem: str = ""
     if form.client_id <= 0i64 {
-        fail.push("Choose a client.")
+        problem.push("Choose a client.")
     }
     if form.number.len() == 0u64 {
-        if fail.len() > 0u64 { fail.push(" ") }
-        fail.push("An invoice needs a number.")
+        problem.push(" An invoice needs a number.")
     }
     if !keel.web.fmt.is_iso_date(form.issued_on.clone()) {
-        if fail.len() > 0u64 { fail.push(" ") }
-        fail.push("The issue date must be a date like 2026-03-12.")
+        problem.push(" The issue date must look like 2026-03-12.")
     }
     if !keel.web.fmt.is_iso_date(form.due_on.clone()) {
-        if fail.len() > 0u64 { fail.push(" ") }
-        fail.push("The due date must be a date like 2026-04-11.")
+        problem.push(" The due date must look like 2026-04-11.")
     }
     let tax_bps: i64 = match keel.web.fmt.parse_percent(form.tax.clone()) {
         .Some(v) => v,
         .None => -1i64,
     }
     if tax_bps < 0i64 {
-        if fail.len() > 0u64 { fail.push(" ") }
-        fail.push("Tax is a percentage such as 0 or 8.25.")
+        problem.push(" Tax is a percentage such as 0 or 8.25.")
     }
-    let model: Vec<keel.invoice.Line> = Vec.with_capacity(LINE_ROWS)
+    let lines: Vec<keel.invoice.Line> = Vec.with_capacity(LINE_ROWS)
     for line in form.lines {
         if line.description.len() == 0u64 { continue }
         let qty: i64 = match keel.web.fmt.parse_qty(line.qty.clone()) {
             .Some(v) => v,
             .None => {
-                if fail.len() > 0u64 { fail.push(" ") }
-                fail.push("A quantity is not a number.")
+                problem.push(" A quantity is not a number.")
                 continue
             },
         }
         let unit: i64 = match keel.web.fmt.parse_money(line.price.clone()) {
             .Some(v) => v,
             .None => {
-                if fail.len() > 0u64 { fail.push(" ") }
-                fail.push("A unit price is not an amount.")
+                problem.push(" A unit price is not an amount.")
                 continue
             },
         }
-        model.push(keel.invoice.Line { description: line.description.clone(), qty_milli: qty, unit_cents: unit })
+        lines.push(keel.invoice.Line { description: line.description.clone(), qty_milli: qty, unit_cents: unit })
     }
-    if model.len() == 0u64 && fail.len() == 0u64 {
-        fail.push("Add at least one line.")
+    if lines.len() == 0u64 && problem.len() == 0u64 {
+        problem.push("Add at least one line.")
     }
-    if fail.len() > 0u64 {
-        return new_page(session, form, fail)
+    Checked { lines, tax_bps, problem }
+}
+
+pub fn create(req: http.Request, session: keel.web.auth.Session) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let form: NewForm = read_form(req)
+    let checked: Checked = check(clone_form(form))
+    if checked.problem.len() > 0u64 {
+        return new_page(session, form, checked.problem)
     }
     let token: str = match random_token() {
         .Some(v) => v,
         .None => return keel.web.ui.failure("No randomness available for the share link."),
     }
     let now: str = keel.db.now()
-    let created: i64 = keel.store.invoice_create(form.number.clone(), form.client_id, "draft", form.issued_on.clone(), form.due_on.clone(), form.currency.clone(), tax_bps, form.notes.clone(), token, now, model) catch {
+    let created: i64 = keel.store.invoice_create(form.number.clone(), form.client_id, "draft", form.issued_on.clone(), form.due_on.clone(), form.currency.clone(), checked.tax_bps, form.notes.clone(), token, now, checked.lines) catch {
         _ => return new_page(session, form, "The store refused that invoice. Is the number already used?"),
     }
     keel.web.page.redirect("/admin/invoices/${created}?saved=1")
+}
+
+fn clone_form(form: NewForm) -> NewForm {
+    let lines: Vec<DraftLine> = Vec.with_capacity(form.lines.len())
+    for line in form.lines {
+        lines.push(DraftLine { description: line.description.clone(), qty: line.qty.clone(), price: line.price.clone() })
+    }
+    NewForm {
+        client_id: form.client_id,
+        number: form.number.clone(),
+        issued_on: form.issued_on.clone(),
+        due_on: form.due_on.clone(),
+        currency: form.currency.clone(),
+        tax: form.tax.clone(),
+        notes: form.notes.clone(),
+        lines,
+    }
+}
+
+/// The editor filled from an invoice already in the store.
+fn form_from(inv: keel.store.InvoiceRow, lines: Vec<keel.store.LineRow>) -> NewForm {
+    let rows: Vec<DraftLine> = Vec.with_capacity(LINE_ROWS)
+    for line in lines {
+        rows.push(DraftLine {
+            description: line.description.clone(),
+            qty: keel.web.fmt.qty(line.qty_milli),
+            price: keel.web.fmt.money(line.unit_cents),
+        })
+    }
+    while rows.len() < LINE_ROWS {
+        rows.push(DraftLine { description: "", qty: "1", price: "" })
+    }
+    NewForm {
+        client_id: inv.client_id,
+        number: inv.number.clone(),
+        issued_on: inv.issued_on.clone(),
+        due_on: inv.due_on.clone(),
+        currency: inv.currency.clone(),
+        tax: keel.web.fmt.percent(inv.tax_bps),
+        notes: inv.notes.clone(),
+        lines: rows,
+    }
+}
+
+pub fn edit_page(session: keel.web.auth.Session, id: i64, problem: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
+    let found: Option<keel.store.InvoiceRow> = keel.store.invoice(id) catch {
+        _ => return keel.web.ui.failure("The store could not be read."),
+    }
+    let inv: keel.store.InvoiceRow = match found {
+        .Some(v) => v,
+        .None => return keel.web.ui.not_found_page(),
+    }
+    let lines: Vec<keel.store.LineRow> = keel.store.lines_of(id) catch { _ => [] }
+    editor(session, id, form_from(inv, lines), problem)
+}
+
+pub fn save(req: http.Request, session: keel.web.auth.Session, id: i64) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let form: NewForm = read_form(req)
+    let checked: Checked = check(clone_form(form))
+    if checked.problem.len() > 0u64 {
+        return editor(session, id, form, checked.problem)
+    }
+    keel.store.invoice_update(id, form.number.clone(), form.client_id, form.issued_on.clone(), form.due_on.clone(), form.currency.clone(), checked.tax_bps, form.notes.clone(), checked.lines) catch {
+        _ => return editor(session, id, form, "The store refused that change. Is the number already used?"),
+    }
+    keel.web.page.redirect("/admin/invoices/${id}?saved=1")
 }
 
 fn random_token() -> Option<str> needs { std.sys.Random } {
@@ -286,6 +378,7 @@ pub fn show(session: keel.web.auth.Session, id: i64, flash: str) -> http.Respons
     keel.web.ui.shell_open(mut b, inv.number.clone(), "invoices", session)
     keel.web.ui.page_head(mut b, inv.number.clone(), "Written for ${client.name}.")
     b.raw("<a class=\"btn ghost\" href=\"/admin/invoices\">All invoices</a>")
+    b.raw("<a class=\"btn\" href=\"/admin/invoices/${id}/edit\">Edit</a>")
     b.raw("<a class=\"btn\" href=\"/admin/invoices/${id}/pdf\">PDF</a>")
     let link: str = "/invoice/${inv.share_token}"
     b.raw("<a class=\"btn\" href=\"")
