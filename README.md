@@ -101,11 +101,12 @@ first boot and kept in the store, and passwords are only ever stored as Argon2id
 **systemd.** `deploy/keel.service` runs the binary from `/opt/keel` as its own user with the store
 in `/var/lib/keel`; copy the unit, adjust the paths, `systemctl enable --now keel`.
 
-**Docker.** The binary needs no libc beyond the kernel, so the image is the binary:
+**Docker.** The binary links only `libc` and `libm`, so the image is Debian's slim base plus the
+one binary — 125 MB, with no package installed and nothing to patch but the binary:
 
 ```sh
 docker build -t keel .
-docker run -p 8080:8080 -v keel-data:/data keel
+docker run -p 8080:8080 -v keel-data:/data -e KEEL_ADMIN_PASSWORD='…' keel
 ```
 
 **Behind a proxy.** Keel speaks plain HTTP; terminate TLS at Caddy, nginx or your load balancer and

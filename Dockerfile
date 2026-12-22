@@ -1,15 +1,14 @@
-# Keel needs no libc, no shell and no CA store: the image is the binary.
-FROM scratch
+# Keel links libc (libm and libc, nothing else) and needs glibc 2.38 or newer (it is built on
+# Ubuntu 24.04), so the image is Debian trixie's slim base
+# plus the one binary. No package is installed and no runtime sits beside it.
+FROM debian:trixie-slim
 
-COPY build/keel /keel
+COPY build/keel /usr/local/bin/keel
 
 # The store lives here; mount a volume so it outlives the container.
 WORKDIR /data
 VOLUME ["/data"]
 EXPOSE 8080
 
-# Run unprivileged (1100:1100) — pass --user if your volume needs a different owner.
-USER 1100:1100
-
 ENV PORT=8080
-ENTRYPOINT ["/keel"]
+ENTRYPOINT ["/usr/local/bin/keel"]
