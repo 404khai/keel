@@ -1,0 +1,100 @@
+/// Arithmetic and formatting tests: the numbers a client reads on an invoice.
+namespace platform.fmt_tests
+
+test "money groups thousands and keeps two decimals" {
+    assert platform.fmt.money(0i64) == "0.00"
+    assert platform.fmt.money(5i64) == "0.05"
+    assert platform.fmt.money(99i64) == "0.99"
+    assert platform.fmt.money(100i64) == "1.00"
+    assert platform.fmt.money(123456i64) == "1,234.56"
+    assert platform.fmt.money(100000000i64) == "1,000,000.00"
+    assert platform.fmt.money(-2550i64) == "-25.50"
+    assert platform.fmt.money_with(123456i64, "USD") == "USD 1,234.56"
+}
+
+test "quantities lose their trailing zeros" {
+    assert platform.fmt.qty(2000i64) == "2"
+    assert platform.fmt.qty(2500i64) == "2.5"
+    assert platform.fmt.qty(1250i64) == "1.25"
+    assert platform.fmt.qty(375i64) == "0.375"
+    assert platform.fmt.qty(5i64) == "0.005"
+    assert platform.fmt.qty(-2500i64) == "-2.5"
+}
+
+test "quantities parse from what a person types" {
+    assert platform.fmt.parse_qty("2") == .Some(2000i64)
+    assert platform.fmt.parse_qty(" 1.5 ") == .Some(1500i64)
+    assert platform.fmt.parse_qty("1,250.75") == .Some(1250750i64)
+    assert platform.fmt.parse_qty(".5") == .Some(500i64)
+    assert platform.fmt.parse_qty("abc") == .None
+    assert platform.fmt.parse_qty("1.2345") == .None
+    assert platform.fmt.parse_qty("") == .None
+}
+
+test "money parses with or without decimals and separators" {
+    assert platform.fmt.parse_money("1250") == .Some(125000i64)
+    assert platform.fmt.parse_money("1,250.50") == .Some(125050i64)
+    assert platform.fmt.parse_money("12.5") == .Some(1250i64)
+    assert platform.fmt.parse_money("0.05") == .Some(5i64)
+    assert platform.fmt.parse_money("12.345") == .None
+    assert platform.fmt.parse_money("nope") == .None
+}
+
+test "percentages are basis points" {
+    assert platform.fmt.parse_percent("8.25") == .Some(825i64)
+    assert platform.fmt.parse_percent("0") == .Some(0i64)
+    assert platform.fmt.parse_percent("") == .Some(0i64)
+    assert platform.fmt.parse_percent("8.25%") == .Some(825i64)
+    assert platform.fmt.percent(825i64) == "8.25%"
+    assert platform.fmt.percent(800i64) == "8%"
+    assert platform.fmt.percent(0i64) == "0%"
+}
+
+test "dates read the way a client writes them" {
+    assert platform.fmt.pretty_iso("2026-03-12") == "12 Mar 2026"
+    assert platform.fmt.pretty_iso("2026-12-01") == "1 Dec 2026"
+    assert platform.fmt.pretty_stamp("2026-03-12T09:00:00Z") == "12 Mar 2026"
+    assert platform.fmt.is_iso_date("2026-03-12")
+    assert !platform.fmt.is_iso_date("2026-3-12")
+    assert !platform.fmt.is_iso_date("2026-13-12")
+    assert !platform.fmt.is_iso_date("")
+}
+
+test "email shape check accepts ordinary addresses and refuses noise" {
+    assert platform.fmt.looks_like_email("ada@example.com")
+    assert platform.fmt.looks_like_email("ada.lovelace@mail.example.co.uk")
+    assert !platform.fmt.looks_like_email("ada@example")
+    assert !platform.fmt.looks_like_email("ada@@example.com")
+    assert !platform.fmt.looks_like_email("ada example.com")
+    assert !platform.fmt.looks_like_email("@example.com")
+}
+
+test "line totals round to the nearest cent" {
+    assert keel.invoice.line_total(keel.invoice.Line { description: "", qty_milli: 1i64, unit_cents: 1i64 }) == 0i64
+    assert keel.invoice.line_total(keel.invoice.Line { description: "", qty_milli: 2i64, unit_cents: 1i64 }) == 0i64
+    assert keel.invoice.line_total(keel.invoice.Line { description: "", qty_milli: 500i64, unit_cents: 1i64 }) == 1i64
+    assert keel.invoice.line_total(keel.invoice.Line { description: "", qty_milli: 2500i64, unit_cents: 1200i64 }) == 3000i64
+    assert keel.invoice.line_total(keel.invoice.Line { description: "", qty_milli: 1i64, unit_cents: 450000i64 }) == 450i64
+}
+
+test "invoice totals add tax to the subtotal" {
+    let lines: Vec<keel.invoice.Line> = [
+        keel.invoice.Line { description: "Design", qty_milli: 1000i64, unit_cents: 450000i64 },
+        keel.invoice.Line { description: "Build", qty_milli: 2500i64, unit_cents: 120000i64 },
+    ]
+    let totals: keel.invoice.Totals = keel.invoice.totals(lines, 825i64)
+    assert totals.subtotal == 750000i64
+    assert totals.tax == 61875i64
+    assert totals.total == 811875i64
+}
+
+test "status text survives a round trip and overdue is only for sent invoices" {
+    assert keel.invoice.status_text(keel.invoice.status_of("sent")) == "sent"
+    assert keel.invoice.status_text(keel.invoice.status_of("paid")) == "paid"
+    assert keel.invoice.status_text(keel.invoice.status_of("void")) == "void"
+    assert keel.invoice.status_text(keel.invoice.status_of("draft")) == "draft"
+    assert keel.invoice.status_text(keel.invoice.status_of("nonsense")) == "draft"
+    assert keel.invoice.is_overdue(keel.invoice.Status.Sent, "2026-03-01", "2026-03-12")
+    assert !keel.invoice.is_overdue(keel.invoice.Status.Paid, "2026-03-01", "2026-03-12")
+    assert !keel.invoice.is_overdue(keel.invoice.Status.Sent, "2026-04-01", "2026-03-12")
+}

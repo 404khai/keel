@@ -1,0 +1,101 @@
+/// Starting an app: open the store it was given, bring its schema up to date, say who it is and
+/// on which port, and serve until the process is stopped.
+///
+/// The app only says what it is called, where its store lives, which migrations are its own and
+/// what names its environment variables use; everything else is the same in every product.
+namespace platform.boot
+
+/// What an app tells the platform about itself.
+pub struct Config {
+    /// The product name, for the banner and the first-run message.
+    pub name: str,
+    pub version: str,
+    /// The SQLite file, relative to the working directory or absolute.
+    pub store: str,
+    /// The session cookie's name.
+    pub cookie: str,
+    /// The variable that drops `Secure` from that cookie, for plain HTTP on a LAN.
+    pub insecure_env: str,
+    /// The variables that name and password the first administrator.
+    pub email_env: str,
+    pub password_env: str,
+    /// The app's own schema steps, applied after the platform's.
+    pub migrations: Vec<platform.db.Migration>,
+}
+
+/// Applies the schema, sweeps expired sessions, prints the first-run account if the store is new,
+/// and serves on `--port N`, `PORT`, or 8080.
+pub fn run(config: Config) -> u8 needs {
+    sql.Db, http.App, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random,
+} {
+    let port: u16 = port()
+    let ready: bool = try {
+        platform.db.migrate(config.migrations.clone())?
+        true
+    } catch {
+        _ => false,
+    }
+    if !ready {
+        let _ = std.sys.Stdio.eprintln("error: ${config.name} could not apply its schema to ${config.store}; is it writable?")
+        return 1u8
+    }
+    platform.session.sweep()
+    announce(config.clone(), port)
+    let banner: str = "${config.name} ${config.version} listening on :${port}\n  store  ${config.store} (sqlite)\n  0 dependencies, 0 child processes\n  bound  0.0.0.0:${port}\n"
+    let _ = try { std.sys.Stdio.write_out(banner)? } catch { _ => () }
+    let served: bool = try {
+        serve(port)?
+        true
+    } catch {
+        _ => false,
+    }
+    if !served {
+        let _ = std.sys.Stdio.eprintln("error: ${config.name} could not serve; is :${port} free?")
+        return 1u8
+    }
+    0u8
+}
+
+/// On a brand-new store, create the administrator and print its password exactly once.
+fn announce(config: Config, port: u16) needs { sql.Db, std.sys.Stdio, std.sys.Random, std.sys.Env, std.sys.Clock } {
+    let _ = port
+    let created: Option<(str, str)> = platform.session.bootstrap(config.email_env, config.password_env)
+    match created {
+        .Some(account) => {
+            let (email, password) = account
+            let banner: str = "\n  ${config.name} is new, so it made an account:\n    email    ${email}\n    password ${password}\n  Write that down; it is not shown again. Set ${config.password_env} on a fresh store to\n  choose it yourself.\n\n"
+            let _ = try { std.sys.Stdio.write_out(banner)? } catch { _ => () }
+        },
+        .None => (),
+    }
+}
+
+/// `--port N` from the command line, else `PORT`, else 8080.
+pub fn port() -> u16 needs { std.sys.Env } {
+    let raw: str = match std.sys.Env.arg(0u64) {
+        .Some(first) => match std.sys.Env.arg(1u64) {
+            .Some(v) => if first == "--port" { v } else { "" },
+            .None => "",
+        },
+        .None => "",
+    }
+    let chosen: str = if raw.len() > 0u64 {
+        raw
+    } else {
+        match std.sys.Env.var("PORT") {
+            .Some(v) => v,
+            .None => "8080",
+        }
+    }
+    let n: u16 = std.num.parse_u16(chosen) catch { _ => 8080u16 }
+    if n == 0u16 { 8080u16 } else { n }
+}
+
+/// Binds every interface and serves. Stopping the process (Ctrl-C, `systemctl stop`,
+/// `docker stop`) ends it directly: SQLite's journal makes an abrupt stop safe, and every write is
+/// a single statement or one transaction.
+fn serve(port: u16) -> u8 needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, http.RouteConflict } {
+    let options: http.ServeOptions = http.ServeOptions { addr: http.ANY_ADDR, drain_ms: 2000u64 }
+    http.serve_with(port, options, |_ms: u64| -> http.TickAction { http.TickAction.Continue })?
+    0u8
+}

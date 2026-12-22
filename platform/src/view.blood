@@ -1,0 +1,200 @@
+/// HTML document scaffolding and the form/table pieces every page repeats.
+///
+/// A page is opened, filled and closed here so that a heading, a field, a stat card and a status
+/// badge look the same in every view of every app, and so the escaping lives in one place: text a
+/// person typed goes through `b.text`, markup written by the app through `b.raw`.
+namespace platform.view
+
+/// Opens an HTML document with `title`, the app's stylesheet at `stylesheet` and its `icon`.
+pub fn start(mut b: http.HtmlBuf, title: str, stylesheet: str, icon: str) {
+    b.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">")
+    b.raw("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+    b.raw("<meta name=\"color-scheme\" content=\"light\">")
+    b.raw("<title>")
+    b.text(title)
+    b.raw("</title><link rel=\"stylesheet\" href=\"")
+    b.text(stylesheet)
+    b.raw("\">")
+    b.raw("<link rel=\"icon\" href=\"")
+    b.text(icon)
+    b.raw("\" type=\"image/svg+xml\">")
+}
+
+/// Closes the `<head>` and opens `<body>`.
+pub fn body_open(mut b: http.HtmlBuf) {
+    b.raw("</head><body>")
+}
+
+pub fn end(mut b: http.HtmlBuf) {
+    b.raw("</body></html>")
+}
+
+/// A one-line message strip above the page content; `ok` picks the tone.
+pub fn notice(mut b: http.HtmlBuf, message: str, ok: bool) {
+    if message.len() == 0 { return }
+    b.raw("<div")
+    let _ = b.attr("class", if ok { "notice ok" } else { "notice err" })
+    b.raw(">")
+    b.text(message)
+    b.raw("</div>")
+}
+
+/// A page heading with an optional sub-line, opened so the caller can add buttons beside it.
+pub fn page_head(mut b: http.HtmlBuf, title: str, sub: str) {
+    b.raw("<div class=\"page-head\"><div><h1>")
+    b.text(title)
+    b.raw("</h1>")
+    if sub.len() > 0u64 {
+        b.raw("<div class=\"sub\">")
+        b.text(sub)
+        b.raw("</div>")
+    }
+    b.raw("</div><div class=\"row\">")
+}
+
+pub fn page_head_end(mut b: http.HtmlBuf) {
+    b.raw("</div></div>")
+}
+
+/// The hidden `csrf` field every mutating form carries.
+pub fn csrf_field(mut b: http.HtmlBuf, token: str) {
+    b.raw("<input type=\"hidden\" name=\"csrf\" value=\"")
+    b.text(token)
+    b.raw("\">")
+}
+
+pub fn text_field(mut b: http.HtmlBuf, name: str, label: str, value: str, placeholder: str) {
+    b.raw("<div class=\"field\"><label for=\"")
+    b.text(name)
+    b.raw("\">")
+    b.text(label)
+    b.raw("</label><input id=\"")
+    b.text(name)
+    b.raw("\" name=\"")
+    b.text(name)
+    b.raw("\" type=\"text\" value=\"")
+    b.text(value)
+    b.raw("\"")
+    if placeholder.len() > 0u64 {
+        b.raw(" placeholder=\"")
+        b.text(placeholder)
+        b.raw("\"")
+    }
+    b.raw("></div>")
+}
+
+pub fn area_field(mut b: http.HtmlBuf, name: str, label: str, value: str, rows: u64) {
+    b.raw("<div class=\"field\"><label for=\"")
+    b.text(name)
+    b.raw("\">")
+    b.text(label)
+    b.raw("</label><textarea id=\"")
+    b.text(name)
+    b.raw("\" name=\"")
+    b.text(name)
+    b.raw("\" rows=\"")
+    b.u64(rows)
+    b.raw("\">")
+    b.text(value)
+    b.raw("</textarea></div>")
+}
+
+/// A label and its value in the page's fact grid.
+pub fn fact(mut b: http.HtmlBuf, key: str, value: str) {
+    b.raw("<div class=\"fact\"><div class=\"k\">")
+    b.text(key)
+    b.raw("</div><div class=\"v\">")
+    b.text(value)
+    b.raw("</div></div>")
+}
+
+/// A large number with a caption, one of the tiles across the top of a dashboard.
+pub fn stat(mut b: http.HtmlBuf, key: str, value: str, detail: str) {
+    b.raw("<div class=\"stat\"><div class=\"k\">")
+    b.text(key)
+    b.raw("</div><div class=\"v\">")
+    b.text(value)
+    b.raw("</div><div class=\"d\">")
+    b.text(detail)
+    b.raw("</div></div>")
+}
+
+/// A status chip. `tone` is a class the stylesheet understands (`ok`, `warn`, `bad`, `idle`).
+pub fn badge(mut b: http.HtmlBuf, label: str, tone: str) {
+    b.raw("<span")
+    let _ = b.attr("class", "pill ${tone}")
+    b.raw(">")
+    b.text(label)
+    b.raw("</span>")
+}
+
+/// `<table>` with `columns` in its header, ready for [[row]] calls.
+pub fn table_open(mut b: http.HtmlBuf, columns: Vec<str>) {
+    b.raw("<div class=\"panel\"><table><thead><tr>")
+    for column in columns {
+        b.raw("<th>")
+        b.text(column)
+        b.raw("</th>")
+    }
+    b.raw("</tr></thead><tbody>")
+}
+
+pub fn row_open(mut b: http.HtmlBuf) {
+    b.raw("<tr>")
+}
+
+pub fn row_end(mut b: http.HtmlBuf) {
+    b.raw("</tr>")
+}
+
+pub fn cell(mut b: http.HtmlBuf, text: str) {
+    b.raw("<td>")
+    b.text(text)
+    b.raw("</td>")
+}
+
+/// A cell whose contents the caller writes itself.
+pub fn cell_open(mut b: http.HtmlBuf) {
+    b.raw("<td>")
+}
+
+pub fn cell_end(mut b: http.HtmlBuf) {
+    b.raw("</td>")
+}
+
+pub fn table_close(mut b: http.HtmlBuf) {
+    b.raw("</tbody></table></div>")
+}
+
+/// An empty state for a table with nothing in it.
+pub fn empty_note(mut b: http.HtmlBuf, message: str) {
+    b.raw("<div class=\"empty\">")
+    b.text(message)
+    b.raw("</div>")
+}
+
+/// A finished error page: `status`, a heading, a sentence and one way back. It is the page a
+/// request gets when the answer is "no" rather than a form with a complaint beside a field.
+pub fn problem(status: u16, heading: str, message: str, back_href: str, back_label: str, footer: str) -> http.Response {
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(1024u64)
+    b.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">")
+    b.raw("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+    b.raw("<title>")
+    b.text(heading)
+    b.raw("</title><style>body{margin:0;background:#fbfaf7;color:#14161a;font:16px/1.6 ui-sans-serif,system-ui,sans-serif}main{max-width:560px;margin:14vh auto;padding:0 24px}h1{font:500 30px/1.2 ui-serif,Georgia,serif;margin:0 0 10px}p{color:#6f6a61;margin:0 0 22px}a{display:inline-block;background:#1f3a5f;color:#fff;text-decoration:none;padding:10px 16px;border-radius:8px;font-size:14px}footer{margin-top:36px;color:#9a948a;font-size:13px}</style></head><body><main><h1>")
+    b.text(heading)
+    b.raw("</h1><p>")
+    b.text(message)
+    b.raw("</p><a href=\"")
+    b.text(back_href)
+    b.raw("\">")
+    b.text(back_label)
+    b.raw("</a>")
+    if footer.len() > 0u64 {
+        b.raw("<footer>")
+        b.text(footer)
+        b.raw("</footer>")
+    }
+    b.raw("</main></body></html>")
+    http.Response.html(status, b.finish())
+}

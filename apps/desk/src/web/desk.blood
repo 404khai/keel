@@ -11,7 +11,7 @@ pub fn login_page(problem: str, email: str) -> http.Response {
     keel.web.page.site_nav(mut b)
     b.raw("<main class=\"contact\" style=\"max-width:420px\"><h1 style=\"font-family:var(--serif);font-weight:500;font-size:30px;letter-spacing:-0.02em;margin-bottom:6px\">Sign in to the desk.</h1>")
     b.raw("<p class=\"muted\" style=\"margin-bottom:22px\">One account, one password, stored as a hash in the store.</p>")
-    keel.web.page.notice(mut b, problem, false)
+    platform.view.notice(mut b, problem, false)
     b.raw("<form method=\"post\" action=\"/login\" class=\"card\">")
     b.raw("<div class=\"field\"><label for=\"email\">Email</label><input id=\"email\" name=\"email\" type=\"email\" value=\"")
     b.text(email)
@@ -25,35 +25,35 @@ pub fn login_page(problem: str, email: str) -> http.Response {
 }
 
 pub fn do_login(req: http.Request) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env, std.sys.Clock } {
-    let pairs: Vec<(str, str)> = keel.web.ui.form_pairs(req)
+    let pairs: Vec<(str, str)> = platform.web.form_pairs(req)
     let email: str = (http.Form.get_cloned(pairs, "email") ?? "").trim()
     let password: str = http.Form.get_cloned(pairs, "password") ?? ""
-    let user: Option<i64> = keel.web.auth.authenticate(email, password)
+    let user: Option<i64> = platform.session.authenticate(email, password)
     let id: i64 = match user {
         .Some(v) => v,
         .None => return login_page("That email and password do not match an account.", email),
     }
-    let session: keel.web.auth.Session = match keel.web.auth.open_session(id) {
+    let session: platform.session.Session = match platform.session.open_session(id) {
         .Some(v) => v,
         .None => return login_page("The store refused to open a session. Try again.", email),
     }
-    let cookie: str = keel.web.auth.cookie_value(session.sid)
-    keel.web.page.redirect("/admin").with_added_header("Set-Cookie", cookie)
+    let cookie: str = platform.session.cookie_value(session.sid, keel.brand.session_options())
+    platform.web.redirect("/admin").with_added_header("Set-Cookie", cookie)
 }
 
 pub fn do_logout(req: http.Request) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env, std.sys.Clock } {
-    let session: Option<keel.web.auth.Session> = keel.web.auth.session_of(req)
+    let session: Option<platform.session.Session> = platform.session.session_of(req, keel.brand.session_options())
     match session {
-        .Some(open) => keel.web.auth.close_session(open.sid),
+        .Some(open) => platform.session.close_session(open.sid),
         .None => (),
     }
-    let clearing: str = keel.web.auth.clear_cookie()
-    keel.web.page.redirect("/login").with_added_header("Set-Cookie", clearing)
+    let clearing: str = platform.session.clear_cookie(keel.brand.session_options())
+    platform.web.redirect("/login").with_added_header("Set-Cookie", clearing)
 }
 
 // ---------- dashboard ----------
 
-pub fn dashboard(session: keel.web.auth.Session, flash: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+pub fn dashboard(session: platform.session.Session, flash: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
     let counts: Vec<keel.store.InvoiceCount> = keel.store.invoice_counts() catch {
         _ => return keel.web.ui.fault("The store could not be read."),
     }
@@ -73,18 +73,18 @@ pub fn dashboard(session: keel.web.auth.Session, flash: str) -> http.Response ne
     }
     let leads: Vec<keel.store.LeadRow> = keel.store.leads_all() catch { _ => [] }
     let invoices: Vec<keel.store.InvoiceSummary> = keel.store.invoices_all() catch { _ => [] }
-    let today: str = keel.db.today()
+    let today: str = platform.db.today()
     let b: http.HtmlBuf = http.HtmlBuf.with_capacity(6000u64)
     keel.web.ui.shell_open(mut b, "Dashboard", "dashboard", session)
-    keel.web.ui.page_head(mut b, "Dashboard", "Everything the desk knows, as of ${keel.web.fmt.pretty_iso(today.clone())}.")
+    platform.view.page_head(mut b, "Dashboard", "Everything the desk knows, as of ${platform.fmt.pretty_iso(today.clone())}.")
     b.raw("<a class=\"btn primary\" href=\"/admin/invoices/new\">New invoice</a>")
-    keel.web.ui.page_head_end(mut b)
-    keel.web.page.notice(mut b, flash, true)
+    platform.view.page_head_end(mut b)
+    platform.view.notice(mut b, flash, true)
     b.raw("<div class=\"stats\">")
-    keel.web.ui.stat(mut b, "Outstanding", keel.web.fmt.money(outstanding), "${sent_count} awaiting payment")
-    keel.web.ui.stat(mut b, "Paid to date", keel.web.fmt.money(paid), "across every client")
-    keel.web.ui.stat(mut b, "Drafts", "${drafts}", "not sent yet")
-    keel.web.ui.stat(mut b, "Enquiries", "${leads.len()}", "from the website")
+    platform.view.stat(mut b, "Outstanding", platform.fmt.money(outstanding), "${sent_count} awaiting payment")
+    platform.view.stat(mut b, "Paid to date", platform.fmt.money(paid), "across every client")
+    platform.view.stat(mut b, "Drafts", "${drafts}", "not sent yet")
+    platform.view.stat(mut b, "Enquiries", "${leads.len()}", "from the website")
     b.raw("</div>")
     b.raw("<div class=\"card flush\" style=\"margin-bottom:22px\"><div class=\"card-head\"><h2>Recent invoices</h2><a class=\"small\" href=\"/admin/invoices\">All invoices</a></div>")
     if invoices.len() == 0u64 {
@@ -99,19 +99,19 @@ pub fn dashboard(session: keel.web.auth.Session, flash: str) -> http.Response ne
             let overdue: bool = keel.invoice.is_overdue(status, inv.due_on.clone(), today.clone())
             let totals: keel.invoice.Totals = keel.invoice.totals([], inv.tax_bps)
             let _ = totals
-            let tax_part: i64 = keel.web.ui.round_div(inv.subtotal * inv.tax_bps, 10000i64)
+            let tax_part: i64 = platform.web.round_div(inv.subtotal * inv.tax_bps, 10000i64)
             b.raw("<tr><td><a href=\"/admin/invoices/${inv.id}\" class=\"mono\">")
             b.text(inv.number)
             b.raw("</a></td><td>")
             b.text(inv.client_name)
             b.raw("</td><td class=\"small muted\">")
-            b.text(keel.web.fmt.pretty_iso(inv.issued_on))
+            b.text(platform.fmt.pretty_iso(inv.issued_on))
             b.raw("</td><td><span")
             let _ = b.attr("class", keel.invoice.status_pill(status, overdue))
             b.raw(">")
             b.text(if overdue { "Overdue" } else { keel.invoice.status_label(status) })
             b.raw("</span></td><td class=\"money tabular\">")
-            b.text(keel.web.fmt.money(inv.subtotal + tax_part))
+            b.text(platform.fmt.money(inv.subtotal + tax_part))
             b.raw("</td></tr>")
         }
         b.raw("</tbody></table>")
@@ -137,9 +137,9 @@ pub fn dashboard(session: keel.web.auth.Session, flash: str) -> http.Response ne
             b.raw("</div><div class=\"small muted\">")
             b.text(lead.email)
             b.raw("</div></td><td class=\"small\">")
-            b.text(keel.web.ui.excerpt(lead.message, 90u64))
+            b.text(platform.web.excerpt(lead.message, 90u64))
             b.raw("</td><td class=\"small muted\">")
-            b.text(keel.web.fmt.pretty_stamp(lead.created_at))
+            b.text(platform.fmt.pretty_stamp(lead.created_at))
             b.raw("</td></tr>")
         }
         b.raw("</tbody></table>")
@@ -158,8 +158,8 @@ pub fn dashboard(session: keel.web.auth.Session, flash: str) -> http.Response ne
 
 
 /// The dashboard chart: six months of invoiced money, tax included.
-pub fn chart_bars() -> Vec<keel.web.chart.Bar> needs { sql.Db, std.sys.Clock } {
-    let months: Vec<str> = keel.web.chart.recent_months(keel.db.today(), 6u64)
+pub fn chart_bars() -> Vec<platform.chart.Bar> needs { sql.Db, std.sys.Clock } {
+    let months: Vec<str> = keel.web.chart.recent_labels(platform.db.today(), 6u64)
     let invoices: Vec<keel.store.InvoiceSummary> = keel.store.invoices_all() catch { _ => [] }
     keel.web.chart.monthly(invoices, months)
 }
@@ -172,7 +172,7 @@ pub fn chart_currency() -> str needs { sql.Db } {
 }
 
 /// `/admin/chart.svg`: the same chart the dashboard draws, as a file.
-pub fn chart_svg(session: keel.web.auth.Session) -> http.Response needs { sql.Db, std.sys.Clock } {
+pub fn chart_svg(session: platform.session.Session) -> http.Response needs { sql.Db, std.sys.Clock } {
     let _ = session
     let markup: str = keel.web.chart.svg(chart_bars(), chart_currency())
     http.Response.text(200u16, markup).with_content_type("image/svg+xml")

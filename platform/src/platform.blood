@@ -1,4 +1,0 @@
-/// The app-agnostic layer: what every Keel-shaped product needs before it has an idea of its own.
-pub fn name() -> str {
-    "platform"
-}

@@ -1,5 +1,7 @@
-/// Number and date formatting shared by pages, documents and exports.
-namespace keel.web.fmt
+/// Number and date formatting shared by pages, documents and exports: money in cents,
+/// quantities in thousandths, percentages in basis points, ISO dates, and the parsers that turn
+/// what a person typed back into those integers.
+namespace platform.fmt
 
 /// `amount` in cents as `1,234.56` (negative amounts as `-1,234.56`).
 pub fn money(cents: i64) -> str {

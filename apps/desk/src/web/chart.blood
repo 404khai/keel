@@ -1,137 +1,46 @@
-/// A bar chart of invoiced money by month, written twice: as SVG markup for the dashboard, and as
-/// a PNG rendered by `pkg/svg` from that same markup. One dataset, two documents.
+/// Invoiced money by month: the desk's dataset, laid out by the platform's bar chart.
 namespace keel.web.chart
 
 const WIDTH: u32 = 720u32
 const HEIGHT: u32 = 190u32
-const PAD_X: u32 = 8u32
-const BAR_GAP: u32 = 22u32
+const INK: str = "#1f3a5f"
+const GRID: str = "#e6e1d7"
 
-pub struct Bar {
-    pub label: str,
-    pub cents: i64,
-}
-
-/// The six month labels ending with this one, oldest first.
-pub fn recent_months(today: str, count: u64) -> Vec<str> {
-    let out: Vec<str> = Vec.with_capacity(count)
-    if today.len() < 7u64 { return out }
-    let year: i64 = std.text.parse_i64(today[0u64..4u64]) catch { _ => 2026i64 }
-    let month: i64 = std.text.parse_i64(today[5u64..7u64]) catch { _ => 1i64 }
-    let index: i64 = year * 12i64 + month - 1i64
-    let m: i64 = index - count.to_i64() + 1i64
-    while m <= index {
-        let y: i64 = m / 12i64
-        let mo: i64 = m % 12i64 + 1i64
-        let text: str = ""
-        text.push_i64(y)
-        text.push("-")
-        if mo < 10i64 { text.push("0") }
-        text.push_i64(mo)
-        out.push(text)
-        m += 1i64
+/// The six month labels ending with this one, oldest first: `Jan`…`Jun`.
+pub fn recent_labels(today: str, count: u64) -> Vec<str> {
+    let months: Vec<str> = platform.chart.recent_months(today, count)
+    let out: Vec<str> = Vec.with_capacity(months.len())
+    for month in months {
+        out.push(platform.chart.month_label(month))
     }
     out
 }
 
-/// Invoiced money per month, oldest first, for the months `recent_months` names.
-pub fn monthly(invoices: Vec<keel.store.InvoiceSummary>, months: Vec<str>) -> Vec<Bar> {
-    let out: Vec<Bar> = Vec.with_capacity(months.len())
+/// Invoiced money per month, oldest first, for the months `platform.chart.recent_months` names.
+pub fn monthly(invoices: Vec<keel.store.InvoiceSummary>, months: Vec<str>) -> Vec<platform.chart.Bar> {
+    let out: Vec<platform.chart.Bar> = Vec.with_capacity(months.len())
     for month in months {
         let total: i64 = 0
         for inv in invoices {
             if inv.issued_on.len() >= 7u64 && inv.issued_on[0u64..7u64] == month {
-                total += inv.subtotal + round_div(inv.subtotal * inv.tax_bps, 10000i64)
+                total += inv.subtotal + platform.web.round_div(inv.subtotal * inv.tax_bps, 10000i64)
             }
         }
-        out.push(Bar { label: short_label(month.clone()), cents: total })
+        out.push(platform.chart.Bar {
+            label: platform.chart.month_label(month.clone()),
+            magnitude: total,
+            display: platform.fmt.money(total),
+        })
     }
     out
 }
 
-fn round_div(product: i64, divisor: i64) -> i64 {
-    if product < 0 { -(((-product) + divisor / 2i64) / divisor) } else { (product + divisor / 2i64) / divisor }
+/// The chart as SVG markup for the dashboard.
+pub fn svg(bars: Vec<platform.chart.Bar>, currency: str) -> str {
+    platform.chart.svg(bars, "Invoiced per month, ${currency}", WIDTH, HEIGHT, INK, GRID)
 }
 
-/// `2026-03` as `Mar`.
-fn short_label(month: str) -> str {
-    if month.len() < 7u64 { return month.clone() }
-    match month[5u64..7u64] {
-        "01" => "Jan",
-        "02" => "Feb",
-        "03" => "Mar",
-        "04" => "Apr",
-        "05" => "May",
-        "06" => "Jun",
-        "07" => "Jul",
-        "08" => "Aug",
-        "09" => "Sep",
-        "10" => "Oct",
-        "11" => "Nov",
-        _ => "Dec",
-    }
-}
-
-/// The largest month, and the chart's own scale.
-fn peak(bars: Vec<Bar>) -> i64 {
-    let max: i64 = 0
-    for bar in bars {
-        if bar.cents > max { max = bar.cents }
-    }
-    if max == 0i64 { 1i64 } else { max }
-}
-
-/// The chart as SVG markup: `WIDTH` by `HEIGHT`, ink on paper, one bar per month.
-pub fn svg(bars: Vec<Bar>, currency: str) -> str {
-    let max: i64 = peak(bars.clone())
-    let count: u64 = if bars.len() == 0u64 { 1u64 } else { bars.len() }
-    let plot_h: u32 = HEIGHT - 46u32
-    let slot: u32 = (WIDTH - PAD_X * 2u32) / count.to_u32()
-    let bar_w: u32 = if slot > BAR_GAP { slot - BAR_GAP } else { 1u32 }
-    let svg: str = ""
-    svg.push("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${WIDTH} ${HEIGHT}\" width=\"100%\" role=\"img\" aria-label=\"Invoiced per month, ${currency}\">")
-    svg.push("<g font-family=\"ui-sans-serif, system-ui, sans-serif\">")
-    let index: u64 = 0u64
-    for bar in bars {
-        let x: u32 = PAD_X + slot * index.to_u32() + BAR_GAP / 2u32
-        let height: u32 = if bar.cents <= 0i64 { 2u32 } else {
-            let scaled: i64 = bar.cents * (plot_h - 6u32).to_i64() / max
-            let h: i64 = if scaled < 4i64 { 4i64 } else { scaled }
-            h.to_u32()
-        }
-        let y: u32 = plot_h + 18u32 - height
-        svg.push("<rect x=\"${x}\" y=\"${plot_h + 18u32}\" width=\"${bar_w}\" height=\"1\" fill=\"#e6e1d7\"/>")
-        if bar.cents > 0i64 {
-            svg.push("<rect x=\"${x}\" y=\"${y}\" width=\"${bar_w}\" height=\"${height}\" rx=\"3\" fill=\"#1f3a5f\"/>")
-            svg.push("<text x=\"${x + bar_w / 2u32}\" y=\"${y - 7u32}\" font-size=\"11\" font-weight=\"600\" fill=\"#14161a\" text-anchor=\"middle\" font-variant-numeric=\"tabular-nums\">")
-            svg.push(keel.web.fmt.money(bar.cents))
-            svg.push("</text>")
-        } else {
-            svg.push("<rect x=\"${x}\" y=\"${plot_h + 17u32}\" width=\"${bar_w}\" height=\"2\" fill=\"#d5cec0\"/>")
-        }
-        svg.push("<text x=\"${x + bar_w / 2u32}\" y=\"${plot_h + 36u32}\" font-size=\"11\" fill=\"#6f6a61\" text-anchor=\"middle\">")
-        svg.push(bar.label)
-        svg.push("</text>")
-        index += 1u64
-    }
-    svg.push("</g></svg>")
-    svg
-}
-
-/// The same chart as a PNG, rendered by `pkg/svg` and encoded by `pkg/image`.
-pub fn png(bars: Vec<Bar>, currency: str) -> Option<Vec<u8>> {
-    let markup: str = svg(bars, currency)
-    let source: [u8] = markup
-    let paper: svg.Rgba8 = svg.Rgba8 { r: 0xfb, g: 0xfa, b: 0xf7, a: 255 }
-    let surface: svg.Surface = svg.render_with_background(source, WIDTH.to_u64() * 2u64, HEIGHT.to_u64() * 2u64, paper) catch {
-        _ => return .None,
-    }
-    let encoded: Vec<u8> = image.png_encode(image.Image {
-        w: surface.width.to_u32(),
-        h: surface.height.to_u32(),
-        pixels: surface.pixels,
-    }) catch {
-        _ => return .None,
-    }
-    .Some(encoded)
+/// The same chart as a PNG, for whoever wants a picture of it.
+pub fn png(bars: Vec<platform.chart.Bar>, currency: str) -> Option<Vec<u8>> {
+    platform.chart.png(bars, "Invoiced per month, ${currency}", WIDTH, HEIGHT, INK, GRID)
 }

@@ -3,7 +3,7 @@
 namespace keel.web.settings
 
 pub fn text(key: str, fallback: str) -> str needs { sql.Db } {
-    let found: Option<str> = keel.db.setting(key) catch { _ => return fallback.clone() }
+    let found: Option<str> = platform.db.setting(key) catch { _ => return fallback.clone() }
     match found {
         .Some(v) => if v.len() > 0u64 { v } else { fallback.clone() },
         .None => fallback.clone(),
@@ -20,8 +20,8 @@ pub fn values() -> Vec<(str, str)> needs { sql.Db } {
 }
 
 pub fn save(name: str, address: str, email: str, terms: str) needs { sql.Db } fails { sql.Error } {
-    keel.db.put_setting("studio_name", name)?
-    keel.db.put_setting("studio_address", address)?
-    keel.db.put_setting("studio_email", email)?
-    keel.db.put_setting("payment_terms", terms)?
+    platform.db.put_setting("studio_name", name)?
+    platform.db.put_setting("studio_address", address)?
+    platform.db.put_setting("studio_email", email)?
+    platform.db.put_setting("payment_terms", terms)?
 }

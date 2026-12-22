@@ -1,15 +1,15 @@
-/// Sessions, password digests and the CSRF token every admin form carries.
+/// Sessions, password digests and the CSRF token every signed-in form carries.
 ///
 /// Passwords are stored as Argon2id digests with a per-user salt. A session cookie holds a random
 /// id signed with a store-derived key (keyed BLAKE3), so a cookie that was not minted here never
 /// reaches the session table, and the secret lives in the store rather than in the repository.
-namespace keel.web.auth
+namespace platform.session
 
-pub const COOKIE_NAME: str = "keel_session"
-
-const SESSION_DAYS: u64 = 14u64
-const SALT_BYTES: u64 = 16u64
-const DIGEST_BYTES: u64 = 32u64
+/// How this app names its cookie and the environment variable that relaxes it.
+pub struct Options {
+    pub cookie: str,
+    pub insecure_env: str,
+}
 
 pub struct Session {
     pub sid: str,
@@ -17,6 +17,10 @@ pub struct Session {
     pub email: str,
     pub csrf: str,
 }
+
+const SESSION_DAYS: u64 = 14u64
+const SALT_BYTES: u64 = 16u64
+const DIGEST_BYTES: u64 = 32u64
 
 @derive(sql.Row)
 priv struct UserRow {
@@ -30,11 +34,6 @@ priv struct SessionRow {
     csrf: str,
     user_id: i64,
     expires_at: str,
-}
-
-fn random_hex(bytes: u64) -> Option<str> needs { std.sys.Random } {
-    let raw: Vec<u8> = std.sys.Random.bytes(bytes) catch { _ => return .None }
-    .Some(std.enc.hex_str(raw))
 }
 
 fn argon_params() -> std.crypto.Argon2Params {
@@ -67,42 +66,51 @@ pub fn check_password(password: str, stored: str) -> bool {
     std.crypto.ct_eq(tag, expected)
 }
 
+/// A fresh digest for `password` under a new random salt.
+pub fn new_digest(password: str) -> Option<str> needs { std.sys.Random } {
+    let salt: Vec<u8> = std.sys.Random.bytes(SALT_BYTES) catch { _ => return .None }
+    digest_password(password, salt)
+}
+
 /// The key session cookies are signed under, generated once and kept in the store.
 fn secret() -> Option<Vec<u8>> needs { sql.Db, std.sys.Random } {
-    let known: Option<str> = keel.db.setting("session_secret") catch { _ => return .None }
+    let known: Option<str> = platform.db.setting("session_secret") catch { _ => return .None }
     match known {
         .Some(text) => .Some(std.enc.hex_decode_vec(text) catch { _ => return .None }),
         .None => {
             let fresh: Vec<u8> = std.sys.Random.bytes(32u64) catch { _ => return .None }
-            keel.db.put_setting("session_secret", std.enc.hex_str(fresh)) catch { _ => return .None }
+            platform.db.put_setting("session_secret", std.enc.hex_str(fresh)) catch { _ => return .None }
             .Some(fresh)
         },
     }
 }
 
-/// Creates the first administrator when the store has no users, returning the email and the
-/// password it chose so the caller can print them exactly once.
-pub fn bootstrap() -> Option<(str, str)> needs { sql.Db, std.sys.Random, std.sys.Env, std.sys.Clock } {
+/// Creates the one administrator when the store has no users, returning the email and the
+/// password it chose so the caller can print them exactly once. `email_env` and `password_env`
+/// name the variables that override the choice; a password shorter than eight characters is
+/// refused rather than accepted quietly.
+pub fn bootstrap(email_env: str, password_env: str) -> Option<(str, str)> needs {
+    sql.Db, std.sys.Random, std.sys.Env, std.sys.Clock,
+} {
     let users: i64 = sql"SELECT count(*) FROM users".scalar<i64>() catch { _ => return .None }
     if users > 0i64 { return .None }
-    let email: str = match std.sys.Env.var("KEEL_ADMIN_EMAIL") {
+    let email: str = match std.sys.Env.var(email_env) {
         .Some(v) => if v.len() > 0u64 { v } else { "admin@localhost" },
         .None => "admin@localhost",
     }
-    let password: str = match std.sys.Env.var("KEEL_ADMIN_PASSWORD") {
+    let password: str = match std.sys.Env.var(password_env) {
         .Some(v) => if v.len() >= 8u64 { v } else { return .None },
-        .None => match random_hex(9u64) {
+        .None => match platform.db.random_hex(9u64) {
             .Some(v) => v,
             .None => return .None,
         },
     }
-    let salt: Vec<u8> = std.sys.Random.bytes(SALT_BYTES) catch { _ => return .None }
-    let digest: str = match digest_password(password.clone(), salt) {
+    let digest: str = match new_digest(password.clone()) {
         .Some(d) => d,
         .None => return .None,
     }
-    let now: str = keel.db.now()
-    let _ = sql"INSERT INTO users(email, digest, created_at) VALUES($email, $digest, $now)".exec() catch { _ => return .None }
+    let stamp: str = platform.db.now()
+    let _ = sql"INSERT INTO users(email, digest, created_at) VALUES($email, $digest, $stamp)".exec() catch { _ => return .None }
     .Some((email, password))
 }
 
@@ -117,63 +125,60 @@ pub fn authenticate(email: str, password: str) -> Option<i64> needs { sql.Db } {
 
 /// Opens a session for `user_id`; the caller sets the cookie with [[cookie_value]].
 pub fn open_session(user_id: i64) -> Option<Session> needs { sql.Db, std.sys.Random, std.sys.Clock } {
-    let sid: str = match random_hex(32u64) { .Some(v) => v, .None => return .None }
-    let csrf: str = match random_hex(16u64) { .Some(v) => v, .None => return .None }
+    let sid: str = match platform.db.random_hex(32u64) { .Some(v) => v, .None => return .None }
+    let csrf: str = match platform.db.random_hex(16u64) { .Some(v) => v, .None => return .None }
     let who: Option<str> = sql"SELECT email FROM users WHERE id = $user_id".scalar_opt<str>() catch { _ => return .None }
     let email: str = match who { .Some(v) => v, .None => return .None }
-    let now: str = keel.db.now()
-    let expires: str = match keel.db.add_days(today_of(now), SESSION_DAYS) {
+    let stamp: str = platform.db.now()
+    let expires: str = match platform.db.add_days(platform.db.date_of(stamp.clone()), SESSION_DAYS) {
         .Some(v) => v,
         .None => return .None,
     }
-    let _ = sql"INSERT INTO sessions(id, user_id, csrf, created_at, expires_at) VALUES($sid, $user_id, $csrf, $now, $expires)".exec() catch { _ => return .None }
+    let _ = sql"INSERT INTO sessions(id, user_id, csrf, created_at, expires_at) VALUES($sid, $user_id, $csrf, $stamp, $expires)".exec() catch { _ => return .None }
     .Some(Session { sid, user_id, email, csrf })
 }
 
-fn today_of(stamp: str) -> str {
-    if stamp.len() < 10u64 { return "2000-01-01" }
-    stamp[0u64..10u64].clone()
-}
-
 /// The `Set-Cookie` value for `sid`, or an empty string when the cookie cannot be formatted.
-pub fn cookie_value(sid: str) -> str needs { sql.Db, std.sys.Random, std.sys.Env } {
+pub fn cookie_value(sid: str, options: Options) -> str needs { sql.Db, std.sys.Random, std.sys.Env } {
     let key: Vec<u8> = match secret() { .Some(v) => v, .None => return "" }
     let signed: str = http.Cookie.sign(key, sid)
     let attrs: http.CookieOptions = http.CookieOptions {
         http_only: true,
-        secure: !insecure_cookies(),
+        secure: !insecure(options.insecure_env.clone()),
         same_site: .Lax,
         path: "/",
         max_age: .Some(SESSION_DAYS * 86400u64),
     }
-    http.Cookie.format(COOKIE_NAME, signed, attrs) ?? ""
+    http.Cookie.format(options.cookie, signed, attrs) ?? ""
 }
 
 /// The `Set-Cookie` value that clears the session cookie.
-pub fn clear_cookie() -> str needs { std.sys.Env } {
+pub fn clear_cookie(options: Options) -> str needs { std.sys.Env } {
     let attrs: http.CookieOptions = http.CookieOptions {
         http_only: true,
-        secure: !insecure_cookies(),
+        secure: !insecure(options.insecure_env.clone()),
         same_site: .Lax,
         path: "/",
         max_age: .Some(0u64),
     }
-    http.Cookie.format(COOKIE_NAME, "", attrs) ?? ""
+    http.Cookie.format(options.cookie, "", attrs) ?? ""
 }
 
-/// `KEEL_INSECURE_COOKIES=1` drops the `Secure` marker, for a plain-HTTP box on a LAN.
-fn insecure_cookies() -> bool needs { std.sys.Env } {
-    match std.sys.Env.var("KEEL_INSECURE_COOKIES") {
+/// An environment variable set to `1` drops the `Secure` marker, for a plain-HTTP box on a LAN.
+fn insecure(name: str) -> bool needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
         .Some(v) => v == "1",
         .None => false,
     }
 }
 
 /// The live session carried by `req`, if any.
-pub fn session_of(req: http.Request) -> Option<Session> needs { sql.Db, std.sys.Random, std.sys.Env, std.sys.Clock } {
+pub fn session_of(req: http.Request, options: Options) -> Option<Session> needs {
+    sql.Db, std.sys.Random, std.sys.Env, std.sys.Clock,
+} {
     let header: str = req.header("Cookie") ?? ""
     if header.len() == 0u64 { return .None }
-    let signed: str = match http.Cookie.get(header, COOKIE_NAME) {
+    let signed: str = match http.Cookie.get(header, options.cookie.clone()) {
         .Some(v) => v,
         .None => return .None,
     }
@@ -184,8 +189,8 @@ pub fn session_of(req: http.Request) -> Option<Session> needs { sql.Db, std.sys.
     }
     let found: Option<SessionRow> = sql"SELECT csrf, user_id, expires_at FROM sessions WHERE id = $sid".query_opt<SessionRow>() catch { _ => return .None }
     let row: SessionRow = match found { .Some(v) => v, .None => return .None }
-    let now: str = keel.db.now()
-    if row.expires_at <= now {
+    let stamp: str = platform.db.now()
+    if row.expires_at <= stamp {
         close_session(sid)
         return .None
     }
@@ -202,8 +207,8 @@ pub fn close_session(sid: str) needs { sql.Db } {
 
 /// Drops every expired session, so the table never grows without bound.
 pub fn sweep() needs { sql.Db, std.sys.Clock } {
-    let now: str = keel.db.now()
-    let _ = sql"DELETE FROM sessions WHERE expires_at <= $now".exec() catch { _ => 0i64 }
+    let stamp: str = platform.db.now()
+    let _ = sql"DELETE FROM sessions WHERE expires_at <= $stamp".exec() catch { _ => 0i64 }
 }
 
 /// Whether `posted` is this session's CSRF token.
@@ -212,4 +217,9 @@ pub fn csrf_ok(session: Session, posted: str) -> bool {
     let a: [u8] = posted
     let b: [u8] = session.csrf
     std.crypto.ct_eq(a, b)
+}
+
+/// Whether a posted form carried this session's token, read out of `pairs`.
+pub fn csrf_from(pairs: Vec<(str, str)>, session: Session) -> bool {
+    csrf_ok(session, platform.web.field(pairs, "csrf"))
 }

@@ -1,9 +1,10 @@
-/// A small PDF 1.4 writer: pages, Helvetica text, rules and filled boxes.
+/// A small PDF 1.4 writer: one page, Helvetica text, rules and filled boxes.
 ///
-/// Keel writes its own documents rather than carrying a rendering dependency — the invoices a
-/// client downloads are produced by the same binary that issued them. Text is encoded as
-/// WinAnsi (Latin-1); anything outside it is written as `?` rather than silently mangled.
-namespace keel.pdfout
+/// An app that ships as one binary should emit its own documents rather than carry a rendering
+/// dependency, so this is the whole writer: a `Canvas` you draw on in points, and `document` which
+/// serialises it with an xref table. Text is encoded as WinAnsi (Latin-1); anything outside it is
+/// written as `?` rather than silently mangled.
+namespace platform.pdf
 
 /// A4 in points.
 pub const PAGE_WIDTH: f64 = 595.28

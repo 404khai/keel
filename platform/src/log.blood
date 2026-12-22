@@ -1,12 +1,12 @@
 /// Structured request logging: one JSON object per request on stdout, which is what a container
-/// runtime, journald or a log shipper reads.
-namespace keel.web.log
+/// runtime, journald or a log shipper reads, and an id that ties a response header to its line.
+namespace platform.log
 
 /// `{"t":…,"id":…,"m":…,"p":…,"s":…,"us":…}` for one finished request.
 pub fn access(id: str, method: str, path: str, status: u16, micros: u64) needs { std.sys.Stdio, std.sys.Clock } {
     let line: str = ""
     line.push("{\"t\":\"")
-    line.push(keel.db.now())
+    line.push(std.time.format_rfc3339(std.sys.Clock.wall()))
     line.push("\",\"id\":\"")
     line.push(id)
     line.push("\",\"m\":\"")
@@ -56,4 +56,14 @@ pub fn method_text(method: http.Method) -> str {
         .Options => "OPTIONS",
         _ => "?",
     }
+}
+
+/// A finished request: the access line, then the same response carrying `X-Request-Id` so a
+/// client can quote its own id in a bug report.
+pub fn finish(id: str, method: http.Method, path: str, move response: http.Response, started: u64) -> http.Response needs {
+    std.sys.Stdio, std.sys.Clock,
+} {
+    access(id.clone(), method_text(method), path, response.status, (std.sys.Clock.now() - started) / 1000u64)
+    if id.len() == 0u64 { return response }
+    response.with_added_header("X-Request-Id", id)
 }

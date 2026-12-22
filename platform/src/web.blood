@@ -1,0 +1,154 @@
+/// The HTTP surface every app shares: the responses a route returns and the readers that turn a
+/// request into strings a handler can use.
+///
+/// Nothing here knows what the product is called or what it sells; an app decides the status, the
+/// body and the content type and asks for the right constructor.
+namespace platform.web
+
+/// A `303 See Other` to `to`, for a form that finished writing.
+pub fn redirect(to: str) -> http.Response {
+    http.Response { status: 303u16, content_type: "text/plain; charset=utf-8", headers: "Location: ${to}\r\n", body: http.Body.Empty }
+}
+
+/// HTML with `status`.
+pub fn html(status: u16, move body: http.SafeHtml) -> http.Response {
+    http.Response.html(status, move body)
+}
+
+/// UTF-8 text with `status`.
+pub fn text(status: u16, move body: str) -> http.Response {
+    http.Response.text(status, move body).with_content_type("text/plain; charset=utf-8")
+}
+
+/// The stylesheet, or any other CSS.
+pub fn css(move body: str) -> http.Response {
+    http.Response.text(200u16, move body).with_content_type("text/css; charset=utf-8")
+}
+
+/// An inline SVG document.
+pub fn svg(move body: str) -> http.Response {
+    http.Response.text(200u16, move body).with_content_type("image/svg+xml")
+}
+
+/// The favicon, which in this platform is always an SVG.
+pub fn icon(move body: str) -> http.Response {
+    svg(move body)
+}
+
+/// A browser module.
+pub fn js(move body: str) -> http.Response {
+    http.Response.text(200u16, move body).with_content_type("text/javascript; charset=utf-8")
+}
+
+/// A WebAssembly module.
+pub fn wasm(move bytes: Vec<u8>) -> http.Response {
+    http.Response.bytes(200u16, move bytes).with_content_type("application/wasm")
+}
+
+/// A PDF document.
+pub fn pdf(move bytes: Vec<u8>) -> http.Response {
+    http.Response.bytes(200u16, move bytes).with_content_type("application/pdf")
+}
+
+/// A CSV export, offered as a download named `filename`.
+pub fn csv(move body: str, filename: str) -> http.Response {
+    http.Response.text(200u16, move body)
+        .with_content_type("text/csv; charset=utf-8")
+        .with_added_header("Content-Disposition", "attachment; filename=\"${filename}\"")
+}
+
+/// JSON from any value `std.Json` can write.
+pub fn json<T: std.Json>(status: u16, value: T) -> http.Response {
+    http.Response.json(status, value)
+}
+
+/// Text that a browser should save rather than render, named `filename`.
+pub fn download(move body: str, content_type: str, filename: str) -> http.Response {
+    http.Response.text(200u16, move body)
+        .with_content_type(content_type)
+        .with_added_header("Content-Disposition", "attachment; filename=\"${filename}\"")
+}
+
+/// The `Content-Type` header's value, or the empty string.
+pub fn content_type_of(req: http.Request) -> str {
+    match req.header("Content-Type") {
+        .Some(v) => v,
+        .None => "",
+    }
+}
+
+/// Every field of a posted `application/x-www-form-urlencoded` body, in order.
+pub fn form_pairs(req: http.Request) -> Vec<(str, str)> {
+    let raw: [u8] = req.body_bytes()
+    let body: str = std.bytes.to_str(raw) catch { _ => return [] }
+    http.Form.parse(body)
+}
+
+/// One posted field by name, or the empty string.
+pub fn field(pairs: Vec<(str, str)>, name: str) -> str {
+    http.Form.get_cloned(pairs, name) ?? ""
+}
+
+/// A posted field, trimmed, or the empty string.
+pub fn field_trimmed(pairs: Vec<(str, str)>, name: str) -> str {
+    field(pairs, name).trim()
+}
+
+/// The `i`th path segment, or the empty string.
+pub fn param(req: http.Request, i: u64) -> str {
+    match req.param(i) {
+        .Some(v) => v.clone(),
+        .None => "",
+    }
+}
+
+/// The `i`th path segment as a positive row id, or `None` when it is not one.
+pub fn param_id(req: http.Request, i: u64) -> Option<i64> {
+    let raw: str = match req.param(i) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    if raw.len() == 0u64 || raw.len() > 12u64 { return .None }
+    let value: i64 = std.text.parse_i64(raw) catch { _ => return .None }
+    if value <= 0i64 { return .None }
+    .Some(value)
+}
+
+/// Whether the query string carries `name=1`, the flag a redirect sets after a save.
+pub fn query_flag(req: http.Request, name: str) -> bool {
+    let query: [u8] = req.query()
+    let text: str = std.bytes.to_str(query) catch { _ => return false }
+    if text.len() == 0u64 { return false }
+    let value: str = std.url.query_param(text, name) catch { _ => return false }
+    value == "1"
+}
+
+/// One query parameter by name, or the empty string.
+pub fn query_param(req: http.Request, name: str) -> str {
+    let query: [u8] = req.query()
+    let text: str = std.bytes.to_str(query) catch { _ => return "" }
+    if text.len() == 0u64 { return "" }
+    std.url.query_param(text, name) catch { _ => return "" }
+}
+
+/// One request header by name, or the empty string.
+pub fn header(req: http.Request, name: str) -> str {
+    match req.header(name) {
+        .Some(v) => v.clone(),
+        .None => "",
+    }
+}
+
+/// Long text cut to `limit` bytes with an ellipsis, for a table cell.
+pub fn excerpt(text: str, limit: u64) -> str {
+    if text.len() <= limit { return text.clone() }
+    let out: str = text[0u64..limit].clone()
+    out.push("…")
+    out
+}
+
+/// `product / divisor`, rounded half away from zero, in integers.
+pub fn round_div(product: i64, divisor: i64) -> i64 {
+    if divisor == 0i64 { return 0i64 }
+    if product < 0 { -(((-product) + divisor / 2i64) / divisor) } else { (product + divisor / 2i64) / divisor }
+}

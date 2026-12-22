@@ -1,16 +1,16 @@
 /// The enquiry inbox: everything the public form wrote, and a CSV of it.
 namespace keel.web.desk_leads
 
-pub fn list(session: keel.web.auth.Session, flash: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
+pub fn list(session: platform.session.Session, flash: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
     let rows: Vec<keel.store.LeadRow> = keel.store.leads_all() catch {
         _ => return keel.web.ui.fault("The store could not be read."),
     }
     let b: http.HtmlBuf = http.HtmlBuf.with_capacity(3072u64 + rows.len() * 420u64)
     keel.web.ui.shell_open(mut b, "Enquiries", "leads", session)
-    keel.web.ui.page_head(mut b, "Enquiries", "${rows.len()} through the public form.")
+    platform.view.page_head(mut b, "Enquiries", "${rows.len()} through the public form.")
     b.raw("<a class=\"btn\" href=\"/admin/leads.csv\">Download CSV</a>")
-    keel.web.ui.page_head_end(mut b)
-    keel.web.page.notice(mut b, flash, true)
+    platform.view.page_head_end(mut b)
+    platform.view.notice(mut b, flash, true)
     if rows.len() == 0u64 {
         b.raw("<div class=\"card\"><div class=\"empty\">Nothing yet. The form is at <a href=\"/contact\">/contact</a>.</div></div>")
     }
@@ -20,7 +20,7 @@ pub fn list(session: keel.web.auth.Session, flash: str) -> http.Response needs {
         b.raw("</strong> <span class=\"muted small\">&lt;")
         b.text(lead.email.clone())
         b.raw("&gt;</span></span><span class=\"small muted\">")
-        b.text(keel.web.fmt.pretty_stamp(lead.created_at.clone()))
+        b.text(platform.fmt.pretty_stamp(lead.created_at.clone()))
         b.raw("</span></summary><div style=\"margin-top:14px;white-space:pre-line\">")
         b.text(lead.message.clone())
         b.raw("</div><div class=\"tiny muted\" style=\"margin-top:14px\">")

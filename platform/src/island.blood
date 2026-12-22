@@ -1,0 +1,63 @@
+/// Serving a WebAssembly island from inside the binary: its page, its modules, and the module
+/// itself, each with a strong `ETag` stamped with the build so a rebuilt island is never served
+/// from a stale cache.
+///
+/// The app owns the bytes (they are generated into its own source at build time) and the names;
+/// this module owns the headers and the 304.
+namespace platform.island
+
+/// The page that hosts the island, which the browser loads in a frame or directly.
+pub fn page(move html: str) -> http.Response {
+    http.Response.text(200u16, move html)
+        .with_content_type("text/html; charset=utf-8")
+        .with_added_header("Cache-Control", "no-cache")
+}
+
+/// A browser module by name.
+pub fn module(name: str, move source: str, stamp: str, req: http.Request) -> http.Response {
+    let body: http.Response = http.Response.text(200u16, move source)
+        .with_content_type("text/javascript; charset=utf-8")
+    tagged(body, name, stamp, req)
+}
+
+/// Plain text the island also ships, such as its own source for the curious.
+pub fn source(name: str, move text: str, stamp: str, req: http.Request) -> http.Response {
+    let body: http.Response = http.Response.text(200u16, move text)
+        .with_content_type("text/plain; charset=utf-8")
+    tagged(body, name, stamp, req)
+}
+
+/// The module itself, decompressed from the zlib stream embedded at build time.
+pub fn wasm_zlib(name: str, zlib_b64: [u8], raw_len: u64, stamp: str, req: http.Request) -> http.Response {
+    let packed: Vec<u8> = std.enc.base64_decode_vec(zlib_b64, .Standard) catch {
+        _ => return http.Response.text(500u16, "island unavailable"),
+    }
+    let options: std.compress.deflate.Options = std.compress.deflate.Options {
+        max_out: raw_len + 1024u64,
+        max_blocks: std.compress.deflate.DEFAULT_MAX_BLOCKS,
+        size_hint: raw_len,
+    }
+    let raw: Vec<u8> = std.compress.deflate.inflate_zlib(packed, options) catch {
+        _ => return http.Response.text(500u16, "island unavailable"),
+    }
+    let body: http.Response = http.Response.bytes(200u16, raw).with_content_type("application/wasm")
+    tagged(body, name, stamp, req)
+}
+
+/// A 304 when the caller already holds this exact version, otherwise the body with its tag.
+pub fn tagged(move response: http.Response, name: str, stamp: str, req: http.Request) -> http.Response {
+    let tag: str = etag(name, stamp)
+    let seen: str = req.header("If-None-Match") ?? ""
+    let carrying: http.Response = response.with_added_header("ETag", tag.clone())
+        .with_added_header("Cache-Control", "public, no-cache")
+    if seen == tag {
+        return http.Response.status(304u16)
+            .with_added_header("ETag", tag)
+            .with_added_header("Cache-Control", "public, no-cache")
+    }
+    carrying
+}
+
+fn etag(name: str, stamp: str) -> str {
+    "\"${stamp}-${name}\""
+}

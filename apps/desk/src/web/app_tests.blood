@@ -6,10 +6,10 @@ namespace keel.http_tests
 
 const FORM: str = "application/x-www-form-urlencoded"
 
-fn signed_in() -> keel.web.auth.Session needs { sql.Db, std.sys.Random, std.sys.Env, std.sys.Clock } {
+fn signed_in() -> platform.session.Session needs { sql.Db, std.sys.Random, std.sys.Env, std.sys.Clock } {
     let salt: Vec<u8> = std.sys.Random.bytes(16u64) catch { _ => [] }
-    let digest: str = keel.web.auth.digest_password("correct-horse-battery", salt) ?? ""
-    let now: str = keel.db.now()
+    let digest: str = platform.session.digest_password("correct-horse-battery", salt) ?? ""
+    let now: str = platform.db.now()
     let email: str = "me@studio.test"
     let _ = sql"INSERT INTO users(email, digest, created_at) VALUES($email, $digest, $now)".exec() catch { _ => 0i64 }
     let user: Option<i64> = sql"SELECT id FROM users WHERE email = $email".scalar_opt<i64>() catch { _ => .None }
@@ -17,14 +17,14 @@ fn signed_in() -> keel.web.auth.Session needs { sql.Db, std.sys.Random, std.sys.
         .Some(v) => v,
         .None => 0i64,
     }
-    match keel.web.auth.open_session(id) {
+    match platform.session.open_session(id) {
         .Some(v) => v,
-        .None => keel.web.auth.Session { sid: "", user_id: id, email: "me@studio.test", csrf: "" },
+        .None => platform.session.Session { sid: "", user_id: id, email: "me@studio.test", csrf: "" },
     }
 }
 
-fn cookie_header(session: keel.web.auth.Session) -> str needs { sql.Db, std.sys.Random, std.sys.Env } {
-    let value: str = keel.web.auth.cookie_value(session.sid)
+fn cookie_header(session: platform.session.Session) -> str needs { sql.Db, std.sys.Random, std.sys.Env } {
+    let value: str = platform.session.cookie_value(session.sid, keel.brand.session_options())
     let parts: Vec<str> = std.text.split(value, ";")
     if parts.len() == 0u64 { return "" }
     parts[0].clone()
@@ -33,7 +33,7 @@ fn cookie_header(session: keel.web.auth.Session) -> str needs { sql.Db, std.sys.
 test "the public pages answer without a session" {
     provide { std.sys.Host } {
         provide { sql.sqlite.Memory } {
-            keel.db.migrate()?
+            platform.db.migrate(keel.db.migrations())?
             provide { keel.web.app.App(0u64) } {
                 let health: http.TestRes = http.call_req(http.TestReq.get("/healthz"))
                 assert health.status == 200u16
@@ -61,7 +61,7 @@ test "the public pages answer without a session" {
 test "the desk redirects a stranger to the sign-in page" {
     provide { std.sys.Host } {
         provide { sql.sqlite.Memory } {
-            keel.db.migrate()?
+            platform.db.migrate(keel.db.migrations())?
             provide { keel.web.app.App(0u64) } {
                 let res: http.TestRes = http.call_req(http.TestReq.get("/admin"))
                 assert res.status == 303u16
@@ -77,7 +77,7 @@ test "the desk redirects a stranger to the sign-in page" {
 test "an enquiry is stored and a barer of the token can read its invoice" {
     provide { std.sys.Host } {
         provide { sql.sqlite.Memory } {
-            keel.db.migrate()?
+            platform.db.migrate(keel.db.migrations())?
             provide { keel.web.app.App(0u64) } {
                 let form: http.TestRes = http.call_req(http.TestReq.post("/contact").header("Content-Type", FORM).body_text("name=Grace+Hopper&email=grace%40example.com&message=We+need+a+site.&company_site="))
                 assert form.status == 201u16
@@ -101,9 +101,9 @@ test "an enquiry is stored and a barer of the token can read its invoice" {
 test "the desk works end to end with a session and a CSRF token" {
     provide { std.sys.Host } {
         provide { sql.sqlite.Memory } {
-            keel.db.migrate()?
+            platform.db.migrate(keel.db.migrations())?
             provide { keel.web.app.App(0u64) } {
-                let session: keel.web.auth.Session = signed_in()
+                let session: platform.session.Session = signed_in()
                 let cookie: str = cookie_header(session)
 
                 let dash: http.TestRes = http.call_req(http.TestReq.get("/admin").header("Cookie", cookie.clone()))
@@ -154,9 +154,9 @@ test "the desk works end to end with a session and a CSRF token" {
 test "a cookie minted here signs in, a tampered or expired one does not" {
     provide { std.sys.Host } {
         provide { sql.sqlite.Memory } {
-            keel.db.migrate()?
+            platform.db.migrate(keel.db.migrations())?
             provide { keel.web.app.App(0u64) } {
-                let session: keel.web.auth.Session = signed_in()
+                let session: platform.session.Session = signed_in()
                 let cookie: str = cookie_header(session)
                 assert cookie.len() > 20u64
 

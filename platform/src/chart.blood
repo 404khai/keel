@@ -1,0 +1,122 @@
+/// A bar chart written twice from one dataset: SVG markup for the page, and a PNG rendered from
+/// that same markup by `pkg/svg`.
+///
+/// A `Bar` carries its own label and its own already-formatted display string, so the chart never
+/// needs to know whether the numbers are money, counts or milliseconds.
+namespace platform.chart
+
+pub struct Bar {
+    pub label: str,
+    pub magnitude: i64,
+    pub display: str,
+}
+
+const PAD_X: u32 = 8u32
+const BAR_GAP: u32 = 22u32
+
+/// The `count` month keys (`2026-03`) ending with the month `today` falls in, oldest first.
+pub fn recent_months(today: str, count: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(count)
+    if today.len() < 7u64 { return out }
+    let year: i64 = std.text.parse_i64(today[0u64..4u64]) catch { _ => 2026i64 }
+    let month: i64 = std.text.parse_i64(today[5u64..7u64]) catch { _ => 1i64 }
+    let index: i64 = year * 12i64 + month - 1i64
+    let m: i64 = index - count.to_i64() + 1i64
+    while m <= index {
+        let y: i64 = m / 12i64
+        let mo: i64 = m % 12i64 + 1i64
+        let text: str = ""
+        text.push_i64(y)
+        text.push("-")
+        if mo < 10i64 { text.push("0") }
+        text.push_i64(mo)
+        out.push(text)
+        m += 1i64
+    }
+    out
+}
+
+/// `2026-03` as `Mar`.
+pub fn month_label(month: str) -> str {
+    if month.len() < 7u64 { return month.clone() }
+    match month[5u64..7u64] {
+        "01" => "Jan",
+        "02" => "Feb",
+        "03" => "Mar",
+        "04" => "Apr",
+        "05" => "May",
+        "06" => "Jun",
+        "07" => "Jul",
+        "08" => "Aug",
+        "09" => "Sep",
+        "10" => "Oct",
+        "11" => "Nov",
+        _ => "Dec",
+    }
+}
+
+fn peak(bars: Vec<Bar>) -> i64 {
+    let max: i64 = 0
+    for bar in bars {
+        if bar.magnitude > max { max = bar.magnitude }
+    }
+    if max == 0i64 { 1i64 } else { max }
+}
+
+/// The chart as SVG markup, `width` by `height` points, one bar per entry.
+pub fn svg(bars: Vec<Bar>, aria: str, width: u32, height: u32, ink: str, paper: str) -> str {
+    let max: i64 = peak(bars.clone())
+    let count: u64 = if bars.len() == 0u64 { 1u64 } else { bars.len() }
+    let plot_h: u32 = height - 46u32
+    let slot: u32 = (width - PAD_X * 2u32) / count.to_u32()
+    let bar_w: u32 = if slot > BAR_GAP { slot - BAR_GAP } else { 1u32 }
+    let svg: str = ""
+    svg.push("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${width} ${height}\" width=\"100%\" role=\"img\" aria-label=\"")
+    svg.push(aria)
+    svg.push("\">")
+    svg.push("<g font-family=\"ui-sans-serif, system-ui, sans-serif\">")
+    let index: u64 = 0u64
+    for bar in bars {
+        let x: u32 = PAD_X + slot * index.to_u32() + BAR_GAP / 2u32
+        let tall: u32 = if bar.magnitude <= 0i64 { 2u32 } else {
+            let scaled: i64 = bar.magnitude * (plot_h - 6u32).to_i64() / max
+            let h: i64 = if scaled < 4i64 { 4i64 } else { scaled }
+            h.to_u32()
+        }
+        let y: u32 = plot_h + 18u32 - tall
+        svg.push("<rect x=\"${x}\" y=\"${plot_h + 18u32}\" width=\"${bar_w}\" height=\"1\" fill=\"${paper}\"/>")
+        if bar.magnitude > 0i64 {
+            svg.push("<rect x=\"${x}\" y=\"${y}\" width=\"${bar_w}\" height=\"${tall}\" rx=\"3\" fill=\"${ink}\"/>")
+            svg.push("<text x=\"${x + bar_w / 2u32}\" y=\"${y - 7u32}\" font-size=\"11\" font-weight=\"600\" fill=\"#14161a\" text-anchor=\"middle\" font-variant-numeric=\"tabular-nums\">")
+            svg.push(bar.display)
+            svg.push("</text>")
+        } else {
+            svg.push("<rect x=\"${x}\" y=\"${plot_h + 17u32}\" width=\"${bar_w}\" height=\"2\" fill=\"#d5cec0\"/>")
+        }
+        svg.push("<text x=\"${x + bar_w / 2u32}\" y=\"${plot_h + 36u32}\" font-size=\"11\" fill=\"#6f6a61\" text-anchor=\"middle\">")
+        svg.push(bar.label)
+        svg.push("</text>")
+        index += 1u64
+    }
+    svg.push("</g></svg>")
+    svg
+}
+
+/// The same chart as a PNG, rendered by `pkg/svg` and encoded by `pkg/image`, at twice the
+/// requested size so it stays crisp when it is printed or opened on a high-density screen.
+pub fn png(bars: Vec<Bar>, aria: str, width: u32, height: u32, ink: str, paper: str) -> Option<Vec<u8>> {
+    let markup: str = svg(bars, aria, width, height, ink, paper)
+    let source: [u8] = markup
+    let background: svg.Rgba8 = svg.Rgba8 { r: 0xfb, g: 0xfa, b: 0xf7, a: 255 }
+    let surface: svg.Surface = svg.render_with_background(source, width.to_u64() * 2u64, height.to_u64() * 2u64, background) catch {
+        _ => return .None,
+    }
+    let encoded: Vec<u8> = image.png_encode(image.Image {
+        w: surface.width.to_u32(),
+        h: surface.height.to_u32(),
+        pixels: surface.pixels,
+    }) catch {
+        _ => return .None,
+    }
+    .Some(encoded)
+}

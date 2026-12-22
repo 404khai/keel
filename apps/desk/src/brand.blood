@@ -1,5 +1,6 @@
-/// The product's identity. Renaming the product is a change to this file only: every page,
-/// document, header and metric reads these constants instead of spelling the name itself.
+/// The product's identity and the names it answers to. Renaming the product is a change to this
+/// file only: every page, document, header, cookie and environment variable reads these constants
+/// instead of spelling the name itself.
 namespace keel.brand
 
 /// The product name as it appears in the UI, page titles, PDFs and the email default.
@@ -18,3 +19,26 @@ pub const STUDIO_NAME: str = "Keel Studio"
 pub const STUDIO_ADDRESS: str = "1 Harbour Lane\nLagos, Nigeria"
 pub const STUDIO_EMAIL: str = "hello@example.com"
 pub const PAYMENT_TERMS: str = "Payment by bank transfer within the terms above. Thank you."
+
+/// The store file the binary opens beside itself.
+pub const STORE: str = "./keel.db"
+
+/// The session cookie, and the variable that relaxes it for plain HTTP on a LAN.
+pub const COOKIE: str = "keel_session"
+pub const INSECURE_COOKIES_ENV: str = "KEEL_INSECURE_COOKIES"
+
+/// The variables that name and password the first administrator.
+pub const ADMIN_EMAIL_ENV: str = "KEEL_ADMIN_EMAIL"
+pub const ADMIN_PASSWORD_ENV: str = "KEEL_ADMIN_PASSWORD"
+
+/// The stylesheet and favicon every page links, and the prefix their routes live under.
+pub const STYLESHEET: str = "/assets/keel.css"
+pub const FAVICON: str = "/favicon.svg"
+
+/// The platform's per-request work takes the app's cookie and environment names as options.
+pub fn session_options() -> platform.session.Options {
+    platform.session.Options { cookie: COOKIE, insecure_env: INSECURE_COOKIES_ENV }
+}
+
+/// The prefix the platform's metric names carry, so two products in one scrape never collide.
+pub const METRICS_PREFIX: str = "keel"

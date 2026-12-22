@@ -1,0 +1,102 @@
+/// Prometheus text and a health answer, built from whatever the app counts.
+///
+/// The app decides what is worth counting; this module only knows how Prometheus reads it, so a
+/// new metric is one `Sample` and never a change here.
+namespace platform.metrics
+
+pub enum Kind {
+    Counter,
+    Gauge,
+}
+
+/// One labelled number: `invoices{status="paid"} 3`.
+pub struct Sample {
+    pub name: str,
+    pub help: str,
+    pub kind: Kind,
+    pub labels: Vec<(str, str)>,
+    pub value: i64,
+}
+
+/// `app_up_seconds`: whole seconds the process has been answering.
+pub fn uptime(prefix: str, started_ns: u64) -> Sample needs { std.sys.Clock } {
+    Sample {
+        name: "${prefix}_up_seconds",
+        help: "Whole seconds since the process started serving.",
+        kind: .Gauge,
+        labels: [],
+        value: ((std.sys.Clock.now() - started_ns) / 1_000_000_000u64).to_i64(),
+    }
+}
+
+/// `app_build_info{name,version} 1`: which build is answering.
+pub fn build_info(prefix: str, name: str, version: str) -> Sample {
+    Sample {
+        name: "${prefix}_build_info",
+        help: "The build that is answering, always 1.",
+        kind: .Gauge,
+        labels: [("name", name.clone()), ("version", version.clone())],
+        value: 1i64,
+    }
+}
+
+/// The whole exposition: a HELP and TYPE line per sample, then its value.
+pub fn text(samples: Vec<Sample>) -> str {
+    let out: str = ""
+    for sample in samples {
+        out.push("# HELP ")
+        out.push(sample.name)
+        out.push(" ")
+        out.push(sample.help)
+        out.push("\n# TYPE ")
+        out.push(sample.name)
+        out.push(" ")
+        out.push(match sample.kind {
+            .Counter => "counter",
+            .Gauge => "gauge",
+        })
+        out.push("\n")
+        out.push(sample.name)
+        out.push(labels_text(sample.labels))
+        out.push(" ")
+        out.push_i64(sample.value)
+        out.push("\n")
+    }
+    out
+}
+
+fn labels_text(labels: Vec<(str, str)>) -> str {
+    let out: str = "{"
+    if labels.len() == 0u64 { return out }
+    let first: bool = true
+    for (key, value) in labels {
+        if !first { out.push(",") }
+        first = false
+        out.push(key)
+        out.push("=\"")
+        for i in 0..value.len() {
+            let c: u8 = value.byte(i)
+            if c == '"' || c == '\\' || c < 0x20u8 || c >= 0x7fu8 { out.push("?") } else { out.push_byte(c) }
+        }
+        out.push("\"")
+    }
+    out.push("}")
+    out
+}
+
+/// `200 ok` when every check passed, `503` naming the ones that did not. The body is text, so
+/// `curl --fail /healthz` is the whole monitoring setup.
+pub fn health(checks: Vec<(str, bool)>) -> http.Response {
+    let failed: str = ""
+    for (name, ok) in checks {
+        if !ok {
+            if failed.len() > 0u64 { failed.push(", ") }
+            failed.push(name)
+        }
+    }
+    if failed.len() == 0u64 {
+        return platform.web.text(200u16, "ok\n")
+    }
+    let body: str = "failed: ${failed}\n"
+    platform.web.text(503u16, body)
+}

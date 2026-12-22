@@ -68,39 +68,39 @@ pub fn html(inv: keel.store.InvoiceRow, client: keel.store.ClientRow, lines: Vec
         b.raw("</div>")
     }
     b.raw("</div><div class=\"right\"><div class=\"k\">Issued</div><div>")
-    b.text(keel.web.fmt.pretty_iso(inv.issued_on.clone()))
+    b.text(platform.fmt.pretty_iso(inv.issued_on.clone()))
     b.raw("</div><div class=\"k\" style=\"margin-top:10px\">Due</div><div>")
-    b.text(keel.web.fmt.pretty_iso(inv.due_on.clone()))
+    b.text(platform.fmt.pretty_iso(inv.due_on.clone()))
     b.raw("</div></div></div>")
     b.raw("<table><thead><tr><th>Description</th><th class=\"money\">Qty</th><th class=\"money\">Unit</th><th class=\"money\">Amount</th></tr></thead><tbody>")
     for line in lines {
         b.raw("<tr><td>")
         b.text(line.description)
         b.raw("</td><td class=\"money tabular\">")
-        b.text(keel.web.fmt.qty(line.qty_milli))
+        b.text(platform.fmt.qty(line.qty_milli))
         b.raw("</td><td class=\"money tabular\">")
-        b.text(keel.web.fmt.money(line.unit_cents))
+        b.text(platform.fmt.money(line.unit_cents))
         b.raw("</td><td class=\"money tabular\">")
-        b.text(keel.web.fmt.money(keel.invoice.line_total(keel.invoice.Line { description: "", qty_milli: line.qty_milli, unit_cents: line.unit_cents })))
+        b.text(platform.fmt.money(keel.invoice.line_total(keel.invoice.Line { description: "", qty_milli: line.qty_milli, unit_cents: line.unit_cents })))
         b.raw("</td></tr>")
     }
     b.raw("</tbody></table>")
     b.raw("<div class=\"doc-total\"><table><tbody><tr><td>Subtotal</td><td class=\"money tabular\">")
-    b.text(keel.web.fmt.money_with(totals.subtotal, inv.currency.clone()))
+    b.text(platform.fmt.money_with(totals.subtotal, inv.currency.clone()))
     b.raw("</td></tr>")
     if totals.tax != 0i64 {
         b.raw("<tr><td>Tax (")
-        b.text(keel.web.fmt.percent(inv.tax_bps))
+        b.text(platform.fmt.percent(inv.tax_bps))
         b.raw(")</td><td class=\"money tabular\">")
-        b.text(keel.web.fmt.money_with(totals.tax, inv.currency.clone()))
+        b.text(platform.fmt.money_with(totals.tax, inv.currency.clone()))
         b.raw("</td></tr>")
     }
     b.raw("<tr class=\"grand\"><td>Total</td><td class=\"money tabular\">")
-    b.text(keel.web.fmt.money_with(totals.total, inv.currency.clone()))
+    b.text(platform.fmt.money_with(totals.total, inv.currency.clone()))
     b.raw("</td></tr>")
     if status is .Paid && inv.paid_on.len() >= 10u64 {
         b.raw("<tr><td class=\"muted small\">Paid</td><td class=\"money muted small\">")
-        b.text(keel.web.fmt.pretty_iso(inv.paid_on.clone()))
+        b.text(platform.fmt.pretty_iso(inv.paid_on.clone()))
         b.raw("</td></tr>")
     }
     b.raw("</tbody></table></div>")
@@ -150,103 +150,103 @@ pub fn pdf(inv: keel.store.InvoiceRow, client: keel.store.ClientRow, lines: Vec<
     let who: Studio = studio()
     let totals: keel.invoice.Totals = totals_of(lines, inv.tax_bps)
     let status: keel.invoice.Status = keel.invoice.status_of(inv.status)
-    let c: keel.pdfout.Canvas = keel.pdfout.canvas()
+    let c: platform.pdf.Canvas = platform.pdf.canvas()
     let margin: f64 = 56.0
-    let right: f64 = keel.pdfout.PAGE_WIDTH - margin
+    let right: f64 = platform.pdf.PAGE_WIDTH - margin
     let ink_r: u8 = 0x14u8
     let ink_g: u8 = 0x16u8
     let ink_b: u8 = 0x1au8
-    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
-    keel.pdfout.text(mut c, margin, 760.0, 24.0, false, who.name.clone())
-    keel.pdfout.shade_fill(mut c, 0x6fu8)
+    platform.pdf.fill_color(mut c, ink_r, ink_g, ink_b)
+    platform.pdf.text(mut c, margin, 760.0, 24.0, false, who.name.clone())
+    platform.pdf.shade_fill(mut c, 0x6fu8)
     let line_y: f64 = 736.0
     for row in split_lines(who.address) {
-        keel.pdfout.text(mut c, margin, line_y, 10.0, false, row)
+        platform.pdf.text(mut c, margin, line_y, 10.0, false, row)
         line_y -= 13.0
     }
-    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
-    keel.pdfout.text_right(mut c, right, 776.0, 9.0, false, "INVOICE")
-    keel.pdfout.text_right(mut c, right, 756.0, 16.0, true, inv.number.clone())
-    keel.pdfout.shade_fill(mut c, 0x14u8)
-    keel.pdfout.rule(mut c, margin, 712.0, right, 712.0, 1.5)
-    keel.pdfout.shade_fill(mut c, 0x6fu8)
-    keel.pdfout.text(mut c, margin, 690.0, 9.0, false, "BILLED TO")
-    keel.pdfout.text(mut c, right - 150.0, 690.0, 9.0, false, "ISSUED")
-    keel.pdfout.text(mut c, right - 150.0, 674.0, 9.0, false, "DUE")
-    keel.pdfout.text(mut c, right - 150.0, 658.0, 9.0, false, "STATUS")
-    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
-    keel.pdfout.text(mut c, margin, 672.0, 12.0, true, client.name.clone())
+    platform.pdf.fill_color(mut c, ink_r, ink_g, ink_b)
+    platform.pdf.text_right(mut c, right, 776.0, 9.0, false, "INVOICE")
+    platform.pdf.text_right(mut c, right, 756.0, 16.0, true, inv.number.clone())
+    platform.pdf.shade_fill(mut c, 0x14u8)
+    platform.pdf.rule(mut c, margin, 712.0, right, 712.0, 1.5)
+    platform.pdf.shade_fill(mut c, 0x6fu8)
+    platform.pdf.text(mut c, margin, 690.0, 9.0, false, "BILLED TO")
+    platform.pdf.text(mut c, right - 150.0, 690.0, 9.0, false, "ISSUED")
+    platform.pdf.text(mut c, right - 150.0, 674.0, 9.0, false, "DUE")
+    platform.pdf.text(mut c, right - 150.0, 658.0, 9.0, false, "STATUS")
+    platform.pdf.fill_color(mut c, ink_r, ink_g, ink_b)
+    platform.pdf.text(mut c, margin, 672.0, 12.0, true, client.name.clone())
     let client_y: f64 = 656.0
     if client.company.len() > 0u64 {
-        keel.pdfout.text(mut c, margin, client_y, 10.0, false, client.company.clone())
+        platform.pdf.text(mut c, margin, client_y, 10.0, false, client.company.clone())
         client_y -= 13.0
     }
     if client.email.len() > 0u64 {
-        keel.pdfout.text(mut c, margin, client_y, 10.0, false, client.email.clone())
+        platform.pdf.text(mut c, margin, client_y, 10.0, false, client.email.clone())
         client_y -= 13.0
     }
     for row in split_lines(client.address) {
-        keel.pdfout.text(mut c, margin, client_y, 10.0, false, row)
+        platform.pdf.text(mut c, margin, client_y, 10.0, false, row)
         client_y -= 13.0
     }
-    keel.pdfout.text_right(mut c, right, 690.0, 10.5, false, keel.web.fmt.pretty_iso(inv.issued_on.clone()))
-    keel.pdfout.text_right(mut c, right, 674.0, 10.5, false, keel.web.fmt.pretty_iso(inv.due_on.clone()))
-    keel.pdfout.text_right(mut c, right, 658.0, 10.5, true, keel.invoice.status_label(status))
+    platform.pdf.text_right(mut c, right, 690.0, 10.5, false, platform.fmt.pretty_iso(inv.issued_on.clone()))
+    platform.pdf.text_right(mut c, right, 674.0, 10.5, false, platform.fmt.pretty_iso(inv.due_on.clone()))
+    platform.pdf.text_right(mut c, right, 658.0, 10.5, true, keel.invoice.status_label(status))
     let table_top: f64 = client_y - 24.0
-    keel.pdfout.shade_fill(mut c, 0xf2u8)
-    keel.pdfout.box(mut c, margin, table_top - 6.0, right - margin, 22.0)
-    keel.pdfout.shade_fill(mut c, 0x6fu8)
-    keel.pdfout.text(mut c, margin + 8.0, table_top, 9.0, false, "DESCRIPTION")
-    keel.pdfout.text_right(mut c, right - 8.0, table_top, 9.0, false, "AMOUNT")
-    keel.pdfout.text_right(mut c, right - 130.0, table_top, 9.0, false, "UNIT")
-    keel.pdfout.text_right(mut c, right - 210.0, table_top, 9.0, false, "QTY")
+    platform.pdf.shade_fill(mut c, 0xf2u8)
+    platform.pdf.box(mut c, margin, table_top - 6.0, right - margin, 22.0)
+    platform.pdf.shade_fill(mut c, 0x6fu8)
+    platform.pdf.text(mut c, margin + 8.0, table_top, 9.0, false, "DESCRIPTION")
+    platform.pdf.text_right(mut c, right - 8.0, table_top, 9.0, false, "AMOUNT")
+    platform.pdf.text_right(mut c, right - 130.0, table_top, 9.0, false, "UNIT")
+    platform.pdf.text_right(mut c, right - 210.0, table_top, 9.0, false, "QTY")
     let row_y: f64 = table_top - 24.0
-    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
+    platform.pdf.fill_color(mut c, ink_r, ink_g, ink_b)
     for line in lines {
-        keel.pdfout.text(mut c, margin + 8.0, row_y, 10.5, false, line.description.clone())
-        keel.pdfout.text_right(mut c, right - 210.0, row_y, 10.5, false, keel.web.fmt.qty(line.qty_milli))
-        keel.pdfout.text_right(mut c, right - 130.0, row_y, 10.5, false, keel.web.fmt.money(line.unit_cents))
-        keel.pdfout.text_right(mut c, right - 8.0, row_y, 10.5, false, keel.web.fmt.money(keel.invoice.line_total(keel.invoice.Line { description: "", qty_milli: line.qty_milli, unit_cents: line.unit_cents })))
+        platform.pdf.text(mut c, margin + 8.0, row_y, 10.5, false, line.description.clone())
+        platform.pdf.text_right(mut c, right - 210.0, row_y, 10.5, false, platform.fmt.qty(line.qty_milli))
+        platform.pdf.text_right(mut c, right - 130.0, row_y, 10.5, false, platform.fmt.money(line.unit_cents))
+        platform.pdf.text_right(mut c, right - 8.0, row_y, 10.5, false, platform.fmt.money(keel.invoice.line_total(keel.invoice.Line { description: "", qty_milli: line.qty_milli, unit_cents: line.unit_cents })))
         row_y -= 20.0
-        keel.pdfout.shade_fill(mut c, 0xe6u8)
-        keel.pdfout.rule(mut c, margin, row_y + 8.0, right, row_y + 8.0, 0.6)
-        keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
+        platform.pdf.shade_fill(mut c, 0xe6u8)
+        platform.pdf.rule(mut c, margin, row_y + 8.0, right, row_y + 8.0, 0.6)
+        platform.pdf.fill_color(mut c, ink_r, ink_g, ink_b)
     }
     let total_y: f64 = row_y - 14.0
-    keel.pdfout.shade_fill(mut c, 0x6fu8)
-    keel.pdfout.text_right(mut c, right - 90.0, total_y, 10.0, false, "Subtotal")
-    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
-    keel.pdfout.text_right(mut c, right, total_y, 10.0, false, keel.web.fmt.money_with(totals.subtotal, inv.currency.clone()))
+    platform.pdf.shade_fill(mut c, 0x6fu8)
+    platform.pdf.text_right(mut c, right - 90.0, total_y, 10.0, false, "Subtotal")
+    platform.pdf.fill_color(mut c, ink_r, ink_g, ink_b)
+    platform.pdf.text_right(mut c, right, total_y, 10.0, false, platform.fmt.money_with(totals.subtotal, inv.currency.clone()))
     total_y -= 18.0
     if totals.tax != 0i64 {
-        keel.pdfout.shade_fill(mut c, 0x6fu8)
-        keel.pdfout.text_right(mut c, right - 90.0, total_y, 10.0, false, "Tax ${keel.web.fmt.percent(inv.tax_bps)}")
-        keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
-        keel.pdfout.text_right(mut c, right, total_y, 10.0, false, keel.web.fmt.money_with(totals.tax, inv.currency.clone()))
+        platform.pdf.shade_fill(mut c, 0x6fu8)
+        platform.pdf.text_right(mut c, right - 90.0, total_y, 10.0, false, "Tax ${platform.fmt.percent(inv.tax_bps)}")
+        platform.pdf.fill_color(mut c, ink_r, ink_g, ink_b)
+        platform.pdf.text_right(mut c, right, total_y, 10.0, false, platform.fmt.money_with(totals.tax, inv.currency.clone()))
         total_y -= 18.0
     }
-    keel.pdfout.shade_fill(mut c, 0xe6u8)
-    keel.pdfout.rule(mut c, right - 200.0, total_y + 16.0, right, total_y + 16.0, 0.8)
-    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
-    keel.pdfout.text_right(mut c, right - 90.0, total_y, 12.0, true, "Total")
-    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
-    keel.pdfout.text_right(mut c, right, total_y, 12.0, true, keel.web.fmt.money_with(totals.total, inv.currency.clone()))
+    platform.pdf.shade_fill(mut c, 0xe6u8)
+    platform.pdf.rule(mut c, right - 200.0, total_y + 16.0, right, total_y + 16.0, 0.8)
+    platform.pdf.fill_color(mut c, ink_r, ink_g, ink_b)
+    platform.pdf.text_right(mut c, right - 90.0, total_y, 12.0, true, "Total")
+    platform.pdf.fill_color(mut c, ink_r, ink_g, ink_b)
+    platform.pdf.text_right(mut c, right, total_y, 12.0, true, platform.fmt.money_with(totals.total, inv.currency.clone()))
     let note_y: f64 = total_y - 46.0
     if inv.notes.len() > 0u64 {
-        keel.pdfout.shade_fill(mut c, 0x6fu8)
+        platform.pdf.shade_fill(mut c, 0x6fu8)
         for row in split_lines(inv.notes) {
-            keel.pdfout.text(mut c, margin, note_y, 9.5, false, row)
+            platform.pdf.text(mut c, margin, note_y, 9.5, false, row)
             note_y -= 13.0
         }
     }
-    keel.pdfout.shade_fill(mut c, 0x6fu8)
+    platform.pdf.shade_fill(mut c, 0x6fu8)
     for row in split_lines(who.terms) {
-        keel.pdfout.text(mut c, margin, note_y, 9.5, false, row)
+        platform.pdf.text(mut c, margin, note_y, 9.5, false, row)
         note_y -= 13.0
     }
-    keel.pdfout.shade_fill(mut c, 0xe6u8)
-    keel.pdfout.rule(mut c, margin, 64.0, right, 64.0, 0.6)
-    keel.pdfout.shade_fill(mut c, 0x9au8)
-    keel.pdfout.text(mut c, margin, 48.0, 8.5, false, "${who.name} · ${who.email} · ${inv.number}")
-    keel.pdfout.document(c)
+    platform.pdf.shade_fill(mut c, 0xe6u8)
+    platform.pdf.rule(mut c, margin, 64.0, right, 64.0, 0.6)
+    platform.pdf.shade_fill(mut c, 0x9au8)
+    platform.pdf.text(mut c, margin, 48.0, 8.5, false, "${who.name} · ${who.email} · ${inv.number}")
+    platform.pdf.document(c)
 }

@@ -1,155 +1,46 @@
-/// Small pieces every desk page shares: the shell, form fields, notices and redirects.
+/// The desk's own furniture: the shell around a signed-in page, and the three pages a refused
+/// request gets (a 400 for a stale form, a 404 for a missing row, a 500 for a broken store).
 namespace keel.web.ui
 
-pub fn shell_open(mut b: http.HtmlBuf, title: str, active: str, session: keel.web.auth.Session) {
-    keel.web.page.start(mut b, "${title} — ${keel.brand.NAME}")
-    keel.web.page.body_open(mut b)
+pub fn shell_open(mut b: http.HtmlBuf, title: str, active: str, session: platform.session.Session) {
+    platform.view.start(mut b, "${title} — ${keel.brand.NAME}", keel.brand.STYLESHEET, keel.brand.FAVICON)
+    platform.view.body_open(mut b)
     b.raw("<div class=\"shell\">")
     keel.web.page.rail(mut b, active, session.email)
     b.raw("<main class=\"main\">")
 }
 
-pub fn shell_close(mut b: http.HtmlBuf, session: keel.web.auth.Session) {
+pub fn shell_close(mut b: http.HtmlBuf, session: platform.session.Session) {
     b.raw("</main></div>")
     keel.web.page.site_foot(mut b, "Signed in as ${session.email}")
-    keel.web.page.end(mut b)
+    platform.view.end(mut b)
 }
 
-pub fn page_head(mut b: http.HtmlBuf, title: str, sub: str) {
-    b.raw("<div class=\"page-head\"><div><h1>")
-    b.text(title)
-    b.raw("</h1>")
-    if sub.len() > 0u64 {
-        b.raw("<div class=\"sub\">")
-        b.text(sub)
-        b.raw("</div>")
-    }
-    b.raw("</div><div class=\"row\">")
-}
-
-pub fn page_head_end(mut b: http.HtmlBuf) {
-    b.raw("</div></div>")
-}
-
-pub fn csrf_field(mut b: http.HtmlBuf, token: str) {
-    b.raw("<input type=\"hidden\" name=\"csrf\" value=\"")
-    b.text(token)
-    b.raw("\">")
-}
-
-pub fn text_field(mut b: http.HtmlBuf, name: str, label: str, value: str, placeholder: str) {
-    b.raw("<div class=\"field\"><label for=\"")
-    b.text(name)
-    b.raw("\">")
-    b.text(label)
-    b.raw("</label><input id=\"")
-    b.text(name)
-    b.raw("\" name=\"")
-    b.text(name)
-    b.raw("\" type=\"text\" value=\"")
-    b.text(value)
-    b.raw("\"")
-    if placeholder.len() > 0u64 {
-        b.raw(" placeholder=\"")
-        b.text(placeholder)
-        b.raw("\"")
-    }
-    b.raw("></div>")
-}
-
-pub fn area_field(mut b: http.HtmlBuf, name: str, label: str, value: str, rows: u64) {
-    b.raw("<div class=\"field\"><label for=\"")
-    b.text(name)
-    b.raw("\">")
-    b.text(label)
-    b.raw("</label><textarea id=\"")
-    b.text(name)
-    b.raw("\" name=\"")
-    b.text(name)
-    b.raw("\" rows=\"")
-    b.u64(rows)
-    b.raw("\">")
-    b.text(value)
-    b.raw("</textarea></div>")
-}
-
-pub fn stat(mut b: http.HtmlBuf, key: str, value: str, detail: str) {
-    b.raw("<div class=\"stat\"><div class=\"k\">")
-    b.text(key)
-    b.raw("</div><div class=\"v\">")
-    b.text(value)
-    b.raw("</div><div class=\"d\">")
-    b.text(detail)
-    b.raw("</div></div>")
-}
-
-pub fn excerpt(text: str, limit: u64) -> str {
-    if text.len() <= limit { return text.clone() }
-    let cut: str = text[0u64..limit].clone()
-    let _ = cut
-    let out: str = text[0u64..limit].clone()
-    out.push("…")
-    out
-}
-
-pub fn round_div(product: i64, divisor: i64) -> i64 {
-    if product < 0 { -(((-product) + divisor / 2i64) / divisor) } else { (product + divisor / 2i64) / divisor }
-}
-
-/// The page a store failure gets: the request was well formed, the server could not finish it.
+/// A page a request gets when the desk could not finish it: 500, nothing written.
 pub fn fault(message: str) -> http.Response {
-    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(1024u64)
-    keel.web.page.start(mut b, "Something broke — ${keel.brand.NAME}")
-    keel.web.page.body_open(mut b)
-    keel.web.page.site_nav(mut b)
-    b.raw("<main class=\"contact\"><h1 style=\"font-family:var(--serif);font-weight:500;font-size:30px;margin-bottom:10px\">The desk could not finish that.</h1>")
-    b.raw("<p class=\"muted\">")
-    b.text(message)
-    b.raw("</p><p style=\"margin-top:22px\"><a class=\"btn\" href=\"/admin\">Back to the desk</a></p></main>")
-    keel.web.page.site_foot(mut b, "Nothing was written.")
-    keel.web.page.end(mut b)
-    http.Response.html(500u16, b.finish())
+    problem_page(500u16, "The desk could not finish that.", message, "Nothing was written.")
 }
 
+/// A page a request gets when the form it posted could not be used: 400, nothing written.
 pub fn failure(message: str) -> http.Response {
-    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(1024u64)
-    keel.web.page.start(mut b, "Something went wrong — ${keel.brand.NAME}")
-    keel.web.page.body_open(mut b)
-    keel.web.page.site_nav(mut b)
-    b.raw("<main class=\"contact\"><h1 style=\"font-family:var(--serif);font-weight:500;font-size:30px;margin-bottom:10px\">That did not work.</h1>")
-    b.raw("<p class=\"muted\">")
-    b.text(message)
-    b.raw("</p><p style=\"margin-top:22px\"><a class=\"btn\" href=\"/admin\">Back to the desk</a></p></main>")
-    keel.web.page.site_foot(mut b, "Nothing was written.")
-    keel.web.page.end(mut b)
-    http.Response.html(400u16, b.finish())
+    problem_page(400u16, "That did not work.", message, "Nothing was written.")
 }
 
 pub fn not_found_page() -> http.Response {
-    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(768u64)
-    keel.web.page.start(mut b, "Not found — ${keel.brand.NAME}")
+    problem_page(404u16, "Not found.", "There is nothing at this address.", "404")
+}
+
+fn problem_page(status: u16, heading: str, message: str, note: str) -> http.Response {
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(1280u64)
+    keel.web.page.start(mut b, "${heading} — ${keel.brand.NAME}")
     keel.web.page.body_open(mut b)
     keel.web.page.site_nav(mut b)
-    b.raw("<main class=\"contact\"><h1 style=\"font-family:var(--serif);font-weight:500;font-size:30px;margin-bottom:10px\">Not found.</h1>")
-    b.raw("<p class=\"muted\">There is nothing at this address.</p><p style=\"margin-top:22px\"><a class=\"btn\" href=\"/admin\">Back to the desk</a></p></main>")
-    keel.web.page.site_foot(mut b, "404")
+    b.raw("<main class=\"contact\"><h1 style=\"font-family:var(--serif);font-weight:500;font-size:30px;margin-bottom:10px\">")
+    b.text(heading)
+    b.raw("</h1><p class=\"muted\">")
+    b.text(message)
+    b.raw("</p><p style=\"margin-top:22px\"><a class=\"btn\" href=\"/admin\">Back to the desk</a></p></main>")
+    keel.web.page.site_foot(mut b, note)
     keel.web.page.end(mut b)
-    http.Response.html(404u16, b.finish())
-}
-
-pub fn param_id(req: http.Request) -> Option<i64> {
-    let raw: str = match req.param(0u64) {
-        .Some(v) => v,
-        .None => return .None,
-    }
-    if raw.len() == 0u64 || raw.len() > 12u64 { return .None }
-    let value: i64 = std.text.parse_i64(raw) catch { _ => return .None }
-    if value <= 0i64 { return .None }
-    .Some(value)
-}
-
-pub fn form_pairs(req: http.Request) -> Vec<(str, str)> {
-    let raw: [u8] = req.body_bytes()
-    let body: str = std.bytes.to_str(raw) catch { _ => return [] }
-    http.Form.parse(body)
+    http.Response.html(status, b.finish())
 }

@@ -4,7 +4,7 @@ namespace keel.store_tests
 
 test "schema applies to an empty store" {
     provide { sql.sqlite.Memory } {
-        keel.db.migrate()?
+        platform.db.migrate(keel.db.migrations())?
         let clients: Vec<keel.store.ClientRow> = keel.store.clients_all()?
         assert clients.len() == 0u64
         let invoices: Vec<keel.store.InvoiceSummary> = keel.store.invoices_all()?
@@ -16,7 +16,7 @@ test "schema applies to an empty store" {
 
 test "an invoice round-trips with its lines and totals" {
     provide { sql.sqlite.Memory } {
-        keel.db.migrate()?
+        platform.db.migrate(keel.db.migrations())?
         let now: str = "2026-03-12T09:00:00Z"
         let client_id: i64 = keel.store.client_create("Ada Lovelace", "Analytical Engines", "ada@example.com", "12 Baker St", "", now)?
         let lines: Vec<keel.invoice.Line> = [
@@ -51,7 +51,7 @@ test "an invoice round-trips with its lines and totals" {
 
 test "the next invoice number follows the year's highest" {
     provide { sql.sqlite.Memory } {
-        keel.db.migrate()?
+        platform.db.migrate(keel.db.migrations())?
         let now: str = "2026-03-12T09:00:00Z"
         let client_id: i64 = keel.store.client_create("Ada", "", "", "", "", now)?
         assert keel.store.next_invoice_number("2026")? == "2026-0001"
@@ -63,7 +63,7 @@ test "the next invoice number follows the year's highest" {
 
 test "a client with invoices cannot be deleted" {
     provide { sql.sqlite.Memory } {
-        keel.db.migrate()?
+        platform.db.migrate(keel.db.migrations())?
         let now: str = "2026-03-12T09:00:00Z"
         let client_id: i64 = keel.store.client_create("Ada", "", "", "", "", now)?
         let _ = keel.store.invoice_create("2026-0001", client_id, "draft", "2026-03-12", "2026-04-11", "USD", 0i64, "", "tok1", now, [])?
@@ -75,11 +75,11 @@ test "a client with invoices cannot be deleted" {
 
 test "settings fall back to the compiled defaults and then hold what was saved" {
     provide { sql.sqlite.Memory } {
-        keel.db.migrate()?
+        platform.db.migrate(keel.db.migrations())?
         assert keel.web.settings.text("studio_name", "Fallback") == "Fallback"
         keel.web.settings.save("Studio Nine", "1 Lane", "hi@example.com", "Net 30")?
         assert keel.web.settings.text("studio_name", "Fallback") == "Studio Nine"
-        let stored: Option<str> = keel.db.setting("studio_name")?
+        let stored: Option<str> = platform.db.setting("studio_name")?
         assert stored is .Some
     }
 }

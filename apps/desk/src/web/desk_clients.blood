@@ -25,7 +25,7 @@ pub fn empty_values() -> Values {
 }
 
 fn from_form(req: http.Request) -> Values {
-    let pairs: Vec<(str, str)> = keel.web.ui.form_pairs(req)
+    let pairs: Vec<(str, str)> = platform.web.form_pairs(req)
     Values {
         name: (http.Form.get_cloned(pairs, "name") ?? "").trim(),
         company: (http.Form.get_cloned(pairs, "company") ?? "").trim(),
@@ -35,16 +35,16 @@ fn from_form(req: http.Request) -> Values {
     }
 }
 
-pub fn list(session: keel.web.auth.Session, flash: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
+pub fn list(session: platform.session.Session, flash: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
     let rows: Vec<keel.store.ClientRow> = keel.store.clients_all() catch {
         _ => return keel.web.ui.fault("The store could not be read."),
     }
     let b: http.HtmlBuf = http.HtmlBuf.with_capacity(4096u64 + rows.len() * 160u64)
     keel.web.ui.shell_open(mut b, "Clients", "clients", session)
-    keel.web.ui.page_head(mut b, "Clients", "${rows.len()} in the book.")
+    platform.view.page_head(mut b, "Clients", "${rows.len()} in the book.")
     b.raw("<a class=\"btn primary\" href=\"/admin/clients/new\">New client</a>")
-    keel.web.ui.page_head_end(mut b)
-    keel.web.page.notice(mut b, flash, true)
+    platform.view.page_head_end(mut b)
+    platform.view.notice(mut b, flash, true)
     b.raw("<div class=\"card flush\">")
     if rows.len() == 0u64 {
         b.raw("<div class=\"empty\">No clients yet. <a href=\"/admin/clients/new\">Add the first one</a>.</div>")
@@ -69,11 +69,11 @@ pub fn list(session: keel.web.auth.Session, flash: str) -> http.Response needs {
     http.Response.html(200u16, b.finish())
 }
 
-pub fn new_page(session: keel.web.auth.Session, values: Values, problem: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
+pub fn new_page(session: platform.session.Session, values: Values, problem: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
     form_page(session, 0i64, empty_values(), values, problem)
 }
 
-pub fn edit_page(session: keel.web.auth.Session, id: i64, problem: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
+pub fn edit_page(session: platform.session.Session, id: i64, problem: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
     let found: Option<keel.store.ClientRow> = keel.store.client(id) catch { _ => return keel.web.ui.fault("The store could not be read.") }
     match found {
         .Some(row) => form_page(session, id, from_row(row), empty_values(), problem),
@@ -83,15 +83,15 @@ pub fn edit_page(session: keel.web.auth.Session, id: i64, problem: str) -> http.
 
 /// `editing_id` is the client being edited, or `0` for a new one; on a rejected post `values`
 /// holds what was typed, otherwise `base` (the stored row) does.
-fn form_page(session: keel.web.auth.Session, editing_id: i64, base: Values, values: Values, problem: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
+fn form_page(session: platform.session.Session, editing_id: i64, base: Values, values: Values, problem: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
     let editing: bool = editing_id > 0i64
     let id: i64 = editing_id
     let b: http.HtmlBuf = http.HtmlBuf.with_capacity(3072u64)
     keel.web.ui.shell_open(mut b, if editing { "Edit client" } else { "New client" }, "clients", session)
-    keel.web.ui.page_head(mut b, if editing { "Edit client" } else { "New client" }, "A name is enough; everything else helps the invoice.")
+    platform.view.page_head(mut b, if editing { "Edit client" } else { "New client" }, "A name is enough; everything else helps the invoice.")
     b.raw("<a class=\"btn ghost\" href=\"/admin/clients\">Cancel</a>")
-    keel.web.ui.page_head_end(mut b)
-    keel.web.page.notice(mut b, problem, false)
+    platform.view.page_head_end(mut b)
+    platform.view.notice(mut b, problem, false)
     b.raw("<form method=\"post\" action=\"")
     if editing {
         b.raw("/admin/clients/${id}")
@@ -99,14 +99,14 @@ fn form_page(session: keel.web.auth.Session, editing_id: i64, base: Values, valu
         b.raw("/admin/clients")
     }
     b.raw("\" class=\"card\">")
-    keel.web.ui.csrf_field(mut b, session.csrf)
+    platform.view.csrf_field(mut b, session.csrf)
     b.raw("<div class=\"grid-2\">")
-    keel.web.ui.text_field(mut b, "name", "Name", values.name, "Ada Lovelace")
-    keel.web.ui.text_field(mut b, "company", "Company", values.company, "Analytical Engines Ltd")
+    platform.view.text_field(mut b, "name", "Name", values.name, "Ada Lovelace")
+    platform.view.text_field(mut b, "company", "Company", values.company, "Analytical Engines Ltd")
     b.raw("</div>")
-    keel.web.ui.text_field(mut b, "email", "Email", values.email, "billing@example.com")
-    keel.web.ui.area_field(mut b, "address", "Address", values.address, 3u64)
-    keel.web.ui.area_field(mut b, "notes", "Notes", values.notes, 3u64)
+    platform.view.text_field(mut b, "email", "Email", values.email, "billing@example.com")
+    platform.view.area_field(mut b, "address", "Address", values.address, 3u64)
+    platform.view.area_field(mut b, "notes", "Notes", values.notes, 3u64)
     b.raw("<div class=\"row\" style=\"margin-top:6px\"><button class=\"btn primary\" type=\"submit\">")
     b.text(if editing { "Save client" } else { "Add client" })
     b.raw("</button></div></form>")
@@ -120,9 +120,9 @@ fn form_page(session: keel.web.auth.Session, editing_id: i64, base: Values, valu
                 b.raw("<tr><td><a class=\"mono\" href=\"/admin/invoices/${inv.id}\">")
                 b.text(inv.number)
                 b.raw("</a></td><td class=\"small muted\">")
-                b.text(keel.web.fmt.pretty_iso(inv.issued_on))
+                b.text(platform.fmt.pretty_iso(inv.issued_on))
                 b.raw("</td><td class=\"small muted\">")
-                b.text(keel.web.fmt.pretty_iso(inv.due_on))
+                b.text(platform.fmt.pretty_iso(inv.due_on))
                 b.raw("</td><td><span")
                 let _ = b.attr("class", keel.invoice.status_pill(status, false))
                 b.raw(">")
@@ -132,7 +132,7 @@ fn form_page(session: keel.web.auth.Session, editing_id: i64, base: Values, valu
             b.raw("</tbody></table></div>")
         }
         b.raw("<form method=\"post\" action=\"/admin/clients/${id}/delete\" style=\"margin-top:22px\">")
-        keel.web.ui.csrf_field(mut b, session.csrf)
+        platform.view.csrf_field(mut b, session.csrf)
         b.raw("<button class=\"btn danger small\" type=\"submit\">Delete this client</button>")
         b.raw("<span class=\"small muted\" style=\"margin-left:10px\">Only possible while they have no invoices.</span></form>")
     }
@@ -140,22 +140,22 @@ fn form_page(session: keel.web.auth.Session, editing_id: i64, base: Values, valu
     http.Response.html(200u16, b.finish())
 }
 
-pub fn create(req: http.Request, session: keel.web.auth.Session) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+pub fn create(req: http.Request, session: platform.session.Session) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
     let values: Values = from_form(req)
     if values.name.len() == 0u64 {
         return new_page(session, values, "A client needs a name.")
     }
-    if values.email.len() > 0u64 && !keel.web.fmt.looks_like_email(values.email.clone()) {
+    if values.email.len() > 0u64 && !platform.fmt.looks_like_email(values.email.clone()) {
         return new_page(session, values, "That email address does not look complete.")
     }
-    let now: str = keel.db.now()
+    let now: str = platform.db.now()
     let created: i64 = keel.store.client_create(values.name.clone(), values.company.clone(), values.email.clone(), values.address.clone(), values.notes.clone(), now) catch {
         _ => return new_page(session, values, "The store refused that client."),
     }
-    keel.web.page.redirect("/admin/clients/${created}?saved=1")
+    platform.web.redirect("/admin/clients/${created}?saved=1")
 }
 
-pub fn update(req: http.Request, session: keel.web.auth.Session, id: i64) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
+pub fn update(req: http.Request, session: platform.session.Session, id: i64) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
     let values: Values = from_form(req)
     if values.name.len() == 0u64 {
         return edit_page(session, id, "A client needs a name.")
@@ -163,16 +163,16 @@ pub fn update(req: http.Request, session: keel.web.auth.Session, id: i64) -> htt
     keel.store.client_update(id, values.name.clone(), values.company.clone(), values.email.clone(), values.address.clone(), values.notes.clone()) catch {
         _ => return keel.web.ui.fault("The store refused that change."),
     }
-    keel.web.page.redirect("/admin/clients/${id}?saved=1")
+    platform.web.redirect("/admin/clients/${id}?saved=1")
 }
 
-pub fn remove(req: http.Request, session: keel.web.auth.Session, id: i64) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
+pub fn remove(req: http.Request, session: platform.session.Session, id: i64) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
     let _ = req
     let removed: i64 = keel.store.client_delete(id) catch {
         _ => return keel.web.ui.fault("The store refused that delete."),
     }
     if removed == 0i64 {
-        return keel.web.page.redirect("/admin/clients/${id}?saved=0")
+        return platform.web.redirect("/admin/clients/${id}?saved=0")
     }
-    keel.web.page.redirect("/admin/clients")
+    platform.web.redirect("/admin/clients")
 }

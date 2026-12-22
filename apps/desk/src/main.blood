@@ -1,78 +1,35 @@
 /// Keel — the studio back office as one binary.
 ///
-/// `keel --port 8080` opens the SQLite store beside the binary, applies its schema, prints the
-/// one-time administrator password if the store is new, and serves the public site and the desk
-/// from a single process.
+/// `keel --port 8080` opens the SQLite store beside the binary, brings its schema up to date,
+/// prints the one-time administrator password if the store is new, and serves the public site and
+/// the desk from a single process. Everything that is not specific to invoicing lives in the
+/// `platform` package.
 namespace keel
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     provide { std.sys.Host } {
         let started: u64 = std.sys.Clock.now()
-        let port: u16 = keel.port()
-        let code: u8 = try {
-            provide { sql.sqlite.Open("./keel.db", .{}) } {
-                keel.db.migrate()?
-                keel.web.auth.sweep()
-                keel.announce_first_run()
+        let config: platform.boot.Config = platform.boot.Config {
+            name: keel.brand.NAME,
+            version: keel.brand.VERSION,
+            store: keel.brand.STORE,
+            cookie: keel.brand.COOKIE,
+            insecure_env: keel.brand.INSECURE_COOKIES_ENV,
+            email_env: keel.brand.ADMIN_EMAIL_ENV,
+            password_env: keel.brand.ADMIN_PASSWORD_ENV,
+            migrations: keel.db.migrations(),
+        }
+        try {
+            provide { sql.sqlite.Open(keel.brand.STORE, .{}) } {
                 provide { keel.web.app.App(started) } {
-                    std.sys.Stdio.write_out("keel ${keel.brand.VERSION} listening on :${port}\n")?
-                    std.sys.Stdio.write_out("  store  ./keel.db (sqlite)\n")?
-                    std.sys.Stdio.write_out("  0 dependencies, 0 child processes\n")?
-                    keel.serve(port)?
+                    platform.boot.run(config)
                 }
             }
-            0u8
         } catch {
-            err => {
-                let _ = err
-                let _ = std.sys.Stdio.eprintln("error: keel could not start; is ./keel.db writable and :${port} free?")
+            _ => {
+                let _ = std.sys.Stdio.eprintln("error: keel could not start; is ${keel.brand.STORE} writable?")
                 1u8
             }
         }
-        code
     }
-}
-
-/// On a brand-new store, create the administrator and print its password exactly once.
-fn announce_first_run() needs { sql.Db, std.sys.Stdio, std.sys.Random, std.sys.Env, std.sys.Clock } {
-    let created: Option<(str, str)> = keel.web.auth.bootstrap()
-    match created {
-        .Some(account) => {
-            let (email, password) = account
-            let banner: str = "\n  The desk is new, so it made an account:\n    email    ${email}\n    password ${password}\n  Write that down; it is not shown again. Change it with KEEL_ADMIN_PASSWORD on a\n  fresh store, or by deleting the users row and restarting.\n\n"
-            let _ = try { std.sys.Stdio.write_out(banner)? } catch { _ => () }
-        },
-        .None => (),
-    }
-}
-
-/// `--port N` from the command line, else `PORT`, else 8080.
-fn port() -> u16 needs { std.sys.Env } {
-    let raw: str = match std.sys.Env.arg(0u64) {
-        .Some(first) => match std.sys.Env.arg(1u64) {
-            .Some(v) => if first == "--port" { v } else { "" },
-            .None => "",
-        },
-        .None => "",
-    }
-    let chosen: str = if raw.len() > 0u64 {
-        raw
-    } else {
-        match std.sys.Env.var("PORT") {
-            .Some(v) => v,
-            .None => "8080",
-        }
-    }
-    let n: u16 = std.num.parse_u16(chosen) catch { _ => 8080u16 }
-    if n == 0u16 { 8080u16 } else { n }
-}
-
-/// Binds every interface and serves. Stopping the process (Ctrl-C, `systemctl stop`,
-/// `docker stop`) ends it directly: SQLite's journal makes an abrupt stop safe, and every write
-/// Keel makes is a single statement or one transaction.
-fn serve(port: u16) -> u8 needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, http.RouteConflict } {
-    let options: http.ServeOptions = http.ServeOptions { addr: http.ANY_ADDR, drain_ms: 2000u64 }
-    std.sys.Stdio.write_out("  bound  0.0.0.0:${port}\n")?
-    http.serve_with(port, options, |_ms: u64| -> http.TickAction { http.TickAction.Continue })?
-    0u8
 }

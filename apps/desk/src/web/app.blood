@@ -1,4 +1,8 @@
 /// The one `http.App`: the public site and the desk behind it, one route table.
+///
+/// This file is the app's whole answer to "what can a request ask for": a route id per endpoint,
+/// and one match per id. Everything around it — the access log, the request id, sessions, CSRF,
+/// the store, the documents — is `platform`'s.
 namespace keel.web.app
 
 const DESK_FIRST: u32 = 50u32
@@ -23,7 +27,7 @@ pub layer App(move started_ns: u64): http.App needs {
 
         b.add_endpoint(http.get_route("/login"), 50u32)?
         b.add_endpoint(http.post_route("/login"), 51u32)?
-        b.add_endpoint(http.post_route("/logout"), 52u32)?
+        b.add_endpoint(http.post_route("/admin/logout"), 52u32)?
         b.add_endpoint(http.get_route("/admin"), 53u32)?
         b.add_endpoint(http.get_route("/admin/clients"), 54u32)?
         b.add_endpoint(http.get_route("/admin/clients/new"), 55u32)?
@@ -50,13 +54,11 @@ pub layer App(move started_ns: u64): http.App needs {
 
     fn handle(mut req: http.Request) -> http.Response {
         let started: u64 = std.sys.Clock.now()
-        let method: str = keel.web.log.method_text(req.method())
+        let method: http.Method = req.method()
         let path: str = std.bytes.to_str(req.path()) ?? ""
-        let request_id: str = keel.web.log.request_id() ?? ""
+        let request_id: str = platform.log.request_id() ?? ""
         let response: http.Response = dispatch(mut req, started_ns)
-        keel.web.log.access(request_id.clone(), method, path, response.status, (std.sys.Clock.now() - started) / 1000u64)
-        if request_id.len() == 0u64 { return response }
-        response.with_added_header("X-Request-Id", request_id)
+        platform.log.finish(request_id, method, path, move response, started)
     }
 }
 
@@ -83,97 +85,84 @@ fn public(id: u32, req: http.Request, started_ns: u64) -> http.Response needs { 
         3u32 => keel.web.site.submit_contact(req),
         4u32 => keel.web.site.health(),
         5u32 => keel.web.site.metrics(started_ns),
-        6u32 => http.Response.text(200u16, keel.web.assets.CSS.clone()).with_content_type("text/css; charset=utf-8"),
-        7u32 => http.Response.text(200u16, "User-agent: *\nDisallow: /admin\nDisallow: /invoice\n"),
+        6u32 => platform.web.css(keel.web.assets.CSS.clone()),
+        7u32 => platform.web.text(200u16, "User-agent: *\nDisallow: /admin\nDisallow: /invoice\n"),
         8u32 => keel.web.site.public_invoice(req),
         9u32 => keel.web.site.public_invoice_pdf(req),
-        10u32 => http.Response.text(200u16, keel.web.assets.FAVICON.clone()).with_content_type("image/svg+xml"),
+        10u32 => platform.web.icon(keel.web.assets.FAVICON.clone()),
         11u32 => keel.web.island.page(),
-        13u32 => keel.web.page.redirect("/island/"),
-        12u32 => match req.param(0u64) {
-            .Some(name) => keel.web.island.asset(name, req),
-            .None => http.Response.text(404u16, "not found"),
-        },
-        _ => http.Response.text(404u16, "not found"),
+        13u32 => platform.web.redirect("/island/"),
+        12u32 => keel.web.island.asset(platform.web.param(req, 0u64), req),
+        _ => platform.web.text(404u16, "not found\n"),
     }
 }
 
 fn desk(id: u32, req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
-    let found: Option<keel.web.auth.Session> = keel.web.auth.session_of(req)
-    let session: keel.web.auth.Session = match found {
+    let found: Option<platform.session.Session> = platform.session.session_of(req, keel.brand.session_options())
+    let session: platform.session.Session = match found {
         .Some(v) => v,
-        .None => return keel.web.page.redirect("/login"),
+        .None => return platform.web.redirect("/login"),
     }
     if id == 52u32 { return keel.web.desk.do_logout(req) }
     if req.method() is .Post && !csrf_ok(req, session) {
         return keel.web.ui.failure("That form was missing its token. Reload the page and try again.")
     }
-    let flash: str = if saved_param(req) { "Saved." } else { "" }
+    let flash: str = if platform.web.query_flag(req, "saved") { "Saved." } else { "" }
     match id {
         53u32 => keel.web.desk.dashboard(session, flash),
         54u32 => keel.web.desk_clients.list(session, flash),
         55u32 => keel.web.desk_clients.new_page(session, keel.web.desk_clients.empty_values(), ""),
         56u32 => keel.web.desk_clients.create(req, session),
-        57u32 => match keel.web.ui.param_id(req) {
+        57u32 => match platform.web.param_id(req, 0u64) {
             .Some(client_id) => keel.web.desk_clients.edit_page(session, client_id, ""),
             .None => keel.web.ui.not_found_page(),
         },
-        58u32 => match keel.web.ui.param_id(req) {
+        58u32 => match platform.web.param_id(req, 0u64) {
             .Some(client_id) => keel.web.desk_clients.update(req, session, client_id),
             .None => keel.web.ui.not_found_page(),
         },
-        59u32 => match keel.web.ui.param_id(req) {
+        59u32 => match platform.web.param_id(req, 0u64) {
             .Some(client_id) => keel.web.desk_clients.remove(req, session, client_id),
             .None => keel.web.ui.not_found_page(),
         },
         60u32 => keel.web.desk_invoices.list(session, flash),
         61u32 => keel.web.desk_invoices.new_page(session, keel.web.desk_invoices.fresh_form(), ""),
         62u32 => keel.web.desk_invoices.create(req, session),
-        63u32 => match keel.web.ui.param_id(req) {
+        63u32 => match platform.web.param_id(req, 0u64) {
             .Some(invoice_id) => keel.web.desk_invoices.show(session, invoice_id, flash),
             .None => keel.web.ui.not_found_page(),
         },
-        64u32 => match keel.web.ui.param_id(req) {
+        64u32 => match platform.web.param_id(req, 0u64) {
             .Some(invoice_id) => keel.web.desk_invoices.set_status(req, session, invoice_id),
             .None => keel.web.ui.not_found_page(),
         },
-        65u32 => match keel.web.ui.param_id(req) {
+        65u32 => match platform.web.param_id(req, 0u64) {
             .Some(invoice_id) => keel.web.desk_invoices.remove(req, session, invoice_id),
             .None => keel.web.ui.not_found_page(),
         },
-        66u32 => match keel.web.ui.param_id(req) {
+        66u32 => match platform.web.param_id(req, 0u64) {
             .Some(invoice_id) => keel.web.desk_invoices.pdf(invoice_id),
             .None => keel.web.ui.not_found_page(),
         },
         67u32 => keel.web.desk_leads.list(session, flash),
         68u32 => keel.web.desk_leads.csv(),
-        69u32 => keel.web.desk_settings.page(session, "", saved_param(req)),
+        69u32 => keel.web.desk_settings.page(session, "", platform.web.query_flag(req, "saved")),
         70u32 => keel.web.desk_settings.save(req, session),
-        71u32 => match keel.web.ui.param_id(req) {
+        71u32 => match platform.web.param_id(req, 0u64) {
             .Some(invoice_id) => keel.web.desk_invoices.edit_page(session, invoice_id, ""),
             .None => keel.web.ui.not_found_page(),
         },
         74u32 => keel.web.desk.chart_svg(session),
         75u32 => keel.web.desk.chart_png(),
-        72u32 => match keel.web.ui.param_id(req) {
+        72u32 => match platform.web.param_id(req, 0u64) {
             .Some(invoice_id) => keel.web.desk_invoices.save(req, session, invoice_id),
             .None => keel.web.ui.not_found_page(),
         },
-        _ => http.Response.text(404u16, "not found"),
+        _ => platform.web.text(404u16, "not found\n"),
     }
 }
 
 /// The `csrf` field of a posted form matches `session`'s token.
-pub fn csrf_ok(req: http.Request, session: keel.web.auth.Session) -> bool {
-    let pairs: Vec<(str, str)> = keel.web.ui.form_pairs(req)
-    let posted: str = http.Form.get_cloned(pairs, "csrf") ?? ""
-    keel.web.auth.csrf_ok(session, posted)
-}
-
-fn saved_param(req: http.Request) -> bool {
-    let query: [u8] = req.query()
-    let text: str = std.bytes.to_str(query) catch { _ => return false }
-    if text.len() == 0u64 { return false }
-    let saved: str = std.url.query_param(text, "saved") catch { _ => return false }
-    saved == "1"
+pub fn csrf_ok(req: http.Request, session: platform.session.Session) -> bool {
+    platform.session.csrf_from(platform.web.form_pairs(req), session)
 }
