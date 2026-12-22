@@ -26,6 +26,11 @@ for _ in $(seq 1 40); do
   sleep 0.25
 done
 
+if grep -q "could not serve" server.log; then
+  echo "port $PORT is taken, or the server could not bind it; pick another with PORT=..." >&2
+  exit 1
+fi
+
 B=http://127.0.0.1:$PORT
 csrf() { grep -o 'name="csrf" value="[a-f0-9]*"' | head -1 | sed 's/.*value="//; s/"//'; }
 show() { printf '%-28s %s\n' "$1" "$2"; }

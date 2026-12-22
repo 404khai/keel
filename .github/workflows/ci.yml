@@ -8,7 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -31,30 +31,51 @@ jobs:
       - name: Fetch packages
         run: blood pkg fetch
 
-      - name: Check
+      - name: Check every workspace member
         run: blood check
 
       - name: Test
         run: blood test
 
-      - name: Build
-        run: blood build keel.main -o build/keel
+      - name: Build both apps
+        run: |
+          blood build keel.main -o build/keel
+          blood build status.main -o build/signal
+          for binary in build/keel build/signal; do
+            size=$(stat -c %s "$binary")
+            echo "$binary: ${size} bytes ($((size / 1024)) kB)"
+            test "$size" -lt 10485760 || { echo "$binary is over 10 MB" >&2; exit 1; }
+            echo "- \`$binary\`: $((size / 1024)) kB" >> "$GITHUB_STEP_SUMMARY"
+          done
 
-      - name: Boot it and ask whether it is alive
+      - name: End to end over HTTP, both apps
+        run: |
+          PORT=8072 DIR=/tmp/e2e-desk sh scripts/e2e-keel.sh
+          PORT=8073 DIR=/tmp/e2e-status sh scripts/e2e-status.sh
+
+      - name: Load test the desk
         run: |
           ./build/keel --port 8099 > /tmp/keel.log 2>&1 &
           for attempt in $(seq 1 40); do
-            if curl -fsS http://127.0.0.1:8099/healthz > /dev/null; then break; fi
+            curl -fsS http://127.0.0.1:8099/healthz >/dev/null && break
             sleep 0.25
           done
-          curl -fsS http://127.0.0.1:8099/healthz
-          curl -fsS http://127.0.0.1:8099/metrics | head -5
           curl -fsS http://127.0.0.1:8099/ | grep -q "The back office for a studio of one"
-          cat /tmp/keel.log
+          python3 scripts/load.py 8099 /healthz --conc 8 --seconds 2
+          python3 scripts/load.py 8099 / --conc 8 --seconds 2 | tee /tmp/load.txt
+          grep -q "200" /tmp/load.txt
+          echo "access log:"; head -3 /tmp/keel.log
           pkill -x keel || true
 
-      - name: Report the binary size
+      - name: A third app builds from the scaffold
         run: |
-          size=$(stat -c %s build/keel)
-          echo "keel binary: ${size} bytes ($((size / 1024)) kB)"
-          echo "### keel binary: $((size / 1024)) kB" >> "$GITHUB_STEP_SUMMARY"
+          sh scripts/new-app.sh ledger
+          test -x build/ledger
+          ./build/ledger --port 8098 > /tmp/ledger.log 2>&1 &
+          for attempt in $(seq 1 40); do
+            curl -fsS http://127.0.0.1:8098/report.pdf -o /dev/null && break
+            sleep 0.25
+          done
+          curl -fsS http://127.0.0.1:8098/api/status | head -c 120; echo
+          pkill -x ledger || true
+          rm -rf apps/ledger build/ledger

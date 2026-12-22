@@ -20,4 +20,3 @@ target/
 
 # the island's build output (the module itself is embedded in the app's island_assets.blood)
 /apps/*/island/out/
-/island/out/
