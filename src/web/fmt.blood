@@ -202,29 +202,6 @@ pub fn is_iso_date(text: str) -> bool {
     month >= 1 && month <= 12 && day >= 1 && day <= 31
 }
 
-/// `bytes` as `1.2 MB`, for the binary-size line in the footer.
-pub fn bytes_text(bytes: u64) -> str {
-    if bytes < 1024u64 {
-        let out: str = ""
-        out.push_u64(bytes)
-        out.push(" B")
-        return out
-    }
-    if bytes < 1024u64 * 1024u64 {
-        let out: str = ""
-        out.push_u64(bytes / 1024u64)
-        out.push(" kB")
-        return out
-    }
-    let tenths: u64 = bytes * 10u64 / (1024u64 * 1024u64)
-    let out: str = ""
-    out.push_u64(tenths / 10u64)
-    out.push(".")
-    out.push_u64(tenths % 10u64)
-    out.push(" MB")
-    out
-}
-
 /// Whether `text` is a plausible address: one `@`, a dot in the domain, no spaces.
 pub fn looks_like_email(text: str) -> bool {
     if text.len() < 6u64 || text.len() > 200u64 { return false }

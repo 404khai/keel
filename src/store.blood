@@ -166,17 +166,6 @@ pub fn lines_of(invoice_id: i64) -> Vec<LineRow> needs { sql.Db } fails { sql.Er
     sql"SELECT id, invoice_id, position, description, qty_milli, unit_cents FROM invoice_lines WHERE invoice_id = $invoice_id ORDER BY position, id".query_as<LineRow>()?
 }
 
-pub fn invoice_summary(id: i64) -> Option<InvoiceSummary> needs { sql.Db } fails { sql.Error } {
-    let found: Option<InvoiceSummary> = sql"SELECT i.id, i.number, i.status, i.issued_on, i.due_on, i.currency, i.tax_bps, c.name AS client_name, 0 AS subtotal FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = $id".query_opt<InvoiceSummary>()?
-    match found {
-        .Some(row) => {
-            let amount: i64 = sql"SELECT COALESCE(SUM((qty_milli * unit_cents + 500) / 1000), 0) FROM invoice_lines WHERE invoice_id = $id".scalar<i64>()?
-            .Some(with_subtotal(row, amount))
-        },
-        .None => .None,
-    }
-}
-
 /// Writes the invoice and its lines in one transaction and returns the new id.
 pub fn invoice_create(number: str, client_id: i64, status: str, issued_on: str, due_on: str, currency: str, tax_bps: i64, notes: str, token: str, now: str, lines: Vec<keel.invoice.Line>) -> i64 needs { sql.Db } fails { sql.Error } {
     sql.tx_write(|mut tx: sql.Tx| -> i64 {
