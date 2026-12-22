@@ -49,3 +49,27 @@ call — the host does not expose one.
   `Option` by matching on it.
 - `pkg/svg` has no text measurement, so text it emits is not laid out: the dashboard's chart
   positions labels itself and leaves `pkg/svg` to the shapes.
+
+## Layout: a workspace, not one package
+
+```
+workspace.blood          members: platform, apps/*, examples/*
+platform/src/            the app-agnostic layer (no product knows anything in here)
+apps/desk/               Keel, the back office: routes, schema, views, documents
+examples/status/         Signal, the second app, and the template scripts/new-app.sh copies
+```
+
+`blood check` and `blood test` cover every member; a build names an entry:
+`blood build keel.main -o build/keel` or `blood build status.main -o build/signal`.
+
+The seam is a handful of seams, not a framework:
+
+- `platform.boot.Config` + `run` is the whole startup: store, migrations, first-run account, port.
+  An app that seeds rows calls `prepare`, seeds, then `start`.
+- `platform.db.Migration` is a named SQL step; the app's `db.migrations()` lists its own.
+- `platform.session.Options` carries the app's cookie name and its insecure-cookie variable.
+- A page is `platform.view`'s fields/table/badges inside the app's own chrome (`web/page.blood`).
+- `platform.pdf.Canvas` is a page you draw on; `platform.chart.Bar` is one bar with a display
+  string, so the chart never formats money the way an invoice does.
+- Anything product-specific (the name, the store path, the environment variables, the stylesheet
+  path) lives in the app's `src/brand.blood` — never in `platform/`.
