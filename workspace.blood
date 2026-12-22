@@ -1,0 +1,12 @@
+/// Keel's workspace: the reusable platform layer, the demo back office that ships on it,
+/// and the example app that shows a second product built from the same layer.
+Workspace {
+    members: ["platform", "apps/*", "examples/*"]
+    grants: [
+        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+        Grant { via: ["sql.sqlite", "sql"], caps: [.Clock] }
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
