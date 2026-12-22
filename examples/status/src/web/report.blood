@@ -1,0 +1,100 @@
+/// The status report: one page, drawn on the platform's PDF canvas, plus the editor's chart.
+namespace status.web.report
+
+/// Draws the board as a one-page document: heading, the services table, then the incidents.
+pub fn draw(move canvas: platform.pdf.Canvas, rows: Vec<status.web.public.Standing>, incidents: Vec<status.store.IncidentRow>) -> http.Response needs { std.sys.Clock } {
+    let c: platform.pdf.Canvas = canvas
+    let left: f64 = 56.0
+    let right: f64 = platform.pdf.PAGE_WIDTH - 56.0
+    let top: f64 = platform.pdf.PAGE_HEIGHT - 72.0
+    platform.pdf.fill_color(mut c, 20u8, 22u8, 26u8)
+    platform.pdf.text(mut c, left, top, 22.0, true, "${status.brand.NAME} — status report")
+    platform.pdf.fill_color(mut c, 111u8, 106u8, 97u8)
+    platform.pdf.text(mut c, left, top - 18.0, 10.0, false, "Generated ${platform.fmt.pretty_stamp(platform.db.now())} by ${status.brand.NAME} ${status.brand.VERSION}")
+    platform.pdf.fill_color(mut c, 224u8, 221u8, 214u8)
+    platform.pdf.rule(mut c, left, top - 30.0, right, top - 30.0, 0.8)
+
+    let y: f64 = top - 54.0
+    platform.pdf.fill_color(mut c, 111u8, 106u8, 97u8)
+    platform.pdf.text(mut c, left, y, 9.0, true, "SERVICE")
+    platform.pdf.text(mut c, left + 210.0, y, 9.0, true, "STATE")
+    platform.pdf.text_right(mut c, right, y, 9.0, true, "30-DAY UPTIME")
+    let row_y: f64 = y - 18.0
+    let drawn: f64 = draw_rows(mut c, rows, row_y, left, right)
+    platform.pdf.fill_color(mut c, 224u8, 221u8, 214u8)
+    platform.pdf.rule(mut c, left, drawn - 10.0, right, drawn - 10.0, 0.8)
+
+    platform.pdf.fill_color(mut c, 20u8, 22u8, 26u8)
+    platform.pdf.text(mut c, left, drawn - 34.0, 13.0, true, "Incidents")
+    let first_y: f64 = drawn - 54.0
+    let ended: f64 = draw_incidents(mut c, incidents, first_y, left, right)
+    platform.pdf.fill_color(mut c, 150u8, 145u8, 135u8)
+    platform.pdf.text(mut c, left, 56.0, 8.0, false, "${status.brand.NAME} ${status.brand.VERSION} — one binary, no runtime.")
+    let _ = ended
+    platform.web.pdf(platform.pdf.document(c))
+}
+
+fn draw_rows(mut c: platform.pdf.Canvas, rows: Vec<status.web.public.Standing>, start: f64, left: f64, right: f64) -> f64 {
+    let y: f64 = start
+    for row in rows {
+        platform.pdf.fill_color(mut c, 20u8, 22u8, 26u8)
+        platform.pdf.text(mut c, left, y, 11.0, false, row.name.clone())
+        platform.pdf.fill_color(mut c, 111u8, 106u8, 97u8)
+        platform.pdf.text(mut c, left + 210.0, y, 11.0, false, status.state.label(row.state))
+        platform.pdf.fill_color(mut c, 20u8, 22u8, 26u8)
+        platform.pdf.text_right(mut c, right, y, 11.0, false, status.web.public.percentage(row.uptime_bps))
+        y -= 18.0
+    }
+    y
+}
+
+fn draw_incidents(mut c: platform.pdf.Canvas, incidents: Vec<status.store.IncidentRow>, start: f64, left: f64, right: f64) -> f64 {
+    let y: f64 = start
+    if incidents.len() == 0u64 {
+        platform.pdf.fill_color(mut c, 111u8, 106u8, 97u8)
+        platform.pdf.text(mut c, left, y, 11.0, false, "Nothing recorded.")
+        return y
+    }
+    for incident in incidents {
+        platform.pdf.fill_color(mut c, 20u8, 22u8, 26u8)
+        platform.pdf.text(mut c, left, y, 11.0, true, platform.web.excerpt(incident.title.clone(), 70u64))
+        platform.pdf.fill_color(mut c, 111u8, 106u8, 97u8)
+        let when: str = if incident.open == 1i64 { "open" } else { "resolved" }
+        platform.pdf.text(mut c, left + 340.0, y, 9.0, false, "${platform.fmt.pretty_stamp(incident.opened_at.clone())} · ${when}")
+        y -= 16.0
+        if incident.body.len() > 0u64 && y > 90.0 {
+            platform.pdf.fill_color(mut c, 60u8, 62u8, 66u8)
+            platform.pdf.text(mut c, left, y, 9.0, false, platform.web.excerpt(incident.body.clone(), 96u64))
+            y -= 16.0
+        }
+        let _ = right
+    }
+    y
+}
+
+/// Incidents opened per month for the last six months, for the editor's chart.
+pub fn incident_bars() -> Vec<platform.chart.Bar> needs { sql.Db, std.sys.Clock } {
+    let months: Vec<str> = platform.chart.recent_months(platform.db.today(), 6u64)
+    let from: str = match months.len() {
+        0u64 => "2000-01-01",
+        _ => "${months[0]}-01",
+    }
+    let incidents: Vec<status.store.IncidentRow> = status.store.incidents_since(from) catch { _ => [] }
+    let out: Vec<platform.chart.Bar> = Vec.with_capacity(months.len())
+    for month in months {
+        let count: i64 = 0
+        for incident in incidents.clone() {
+            if incident.opened_at.len() >= 7u64 && incident.opened_at[0u64..7u64] == month {
+                count += 1i64
+            }
+        }
+        let label: str = ""
+        label.push_i64(count)
+        out.push(platform.chart.Bar {
+            label: platform.chart.month_label(month.clone()),
+            magnitude: count,
+            display: label,
+        })
+    }
+    out
+}

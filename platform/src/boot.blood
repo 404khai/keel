@@ -23,23 +23,30 @@ pub struct Config {
     pub migrations: Vec<platform.db.Migration>,
 }
 
-/// Applies the schema, sweeps expired sessions, prints the first-run account if the store is new,
-/// and serves on `--port N`, `PORT`, or 8080.
-pub fn run(config: Config) -> u8 needs {
-    sql.Db, http.App, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random,
-} {
-    let port: u16 = port()
+/// Applies the schema and sweeps expired sessions. `true` when the store is ready to serve.
+///
+/// An app that wants to write rows of its own before the first request — a fresh install's
+/// examples, say — calls this, does that, and then calls [[start]].
+pub fn prepare(config: Config) -> bool needs { sql.Db, std.sys.Stdio, std.sys.Clock } {
     let ready: bool = try {
-        platform.db.migrate(config.migrations.clone())?
+        platform.db.migrate(config.migrations)?
+        platform.session.sweep()
         true
     } catch {
         _ => false,
     }
     if !ready {
         let _ = std.sys.Stdio.eprintln("error: ${config.name} could not apply its schema to ${config.store}; is it writable?")
-        return 1u8
     }
-    platform.session.sweep()
+    ready
+}
+
+/// Announces the store and the port, prints the first-run account if the store is new, and
+/// serves on `--port N`, `PORT`, or 8080.
+pub fn start(config: Config) -> u8 needs {
+    sql.Db, http.App, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random,
+} {
+    let port: u16 = port()
     announce(config.clone(), port)
     let banner: str = "${config.name} ${config.version} listening on :${port}\n  store  ${config.store} (sqlite)\n  0 dependencies, 0 child processes\n  bound  0.0.0.0:${port}\n"
     let _ = try { std.sys.Stdio.write_out(banner)? } catch { _ => () }
@@ -54,6 +61,15 @@ pub fn run(config: Config) -> u8 needs {
         return 1u8
     }
     0u8
+}
+
+/// The whole boot: [[prepare]], then [[start]]. An app with nothing to seed before the first
+/// request needs only this.
+pub fn run(config: Config) -> u8 needs {
+    sql.Db, http.App, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random,
+} {
+    if !prepare(config.clone()) { return 1u8 }
+    start(config)
 }
 
 /// On a brand-new store, create the administrator and print its password exactly once.

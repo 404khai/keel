@@ -1,0 +1,140 @@
+/// Every query the status page and its editor run.
+namespace status.store
+
+@derive(sql.Row)
+pub struct ServiceRow {
+    pub id: i64,
+    pub slug: str,
+    pub name: str,
+    pub description: str,
+    pub state: str,
+    pub position: i64,
+}
+
+@derive(sql.Row)
+pub struct DayRow {
+    pub service_id: i64,
+    pub day: str,
+    pub state: str,
+}
+
+@derive(sql.Row)
+pub struct IncidentRow {
+    pub id: i64,
+    pub service_id: i64,
+    pub title: str,
+    pub body: str,
+    pub open: i64,
+    pub opened_at: str,
+    pub resolved_at: str,
+}
+
+pub fn services_all() -> Vec<ServiceRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, slug, name, description, state, position FROM services ORDER BY position, id".query_as<ServiceRow>()?
+}
+
+pub fn service(id: i64) -> Option<ServiceRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, slug, name, description, state, position FROM services WHERE id = $id".query_opt<ServiceRow>()?
+}
+
+pub fn service_by_slug(slug: str) -> Option<ServiceRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, slug, name, description, state, position FROM services WHERE slug = $slug".query_opt<ServiceRow>()?
+}
+
+pub fn service_count() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM services".scalar<i64>()?
+}
+
+/// Adds a service at the end of the page and returns its id.
+pub fn service_create(slug: str, name: str, description: str, stamp: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    let last: Option<i64> = sql"SELECT MAX(position) FROM services".scalar_opt<i64>()?
+    let position: i64 = match last {
+        .Some(v) => v + 1i64,
+        .None => 0i64,
+    }
+    sql"INSERT INTO services(slug, name, description, state, position, created_at) VALUES($slug, $name, $description, 'operational', $position, $stamp)".exec()?
+}
+
+/// Sets a service's state and records the day, keeping the worst state that day saw.
+pub fn service_set_state(id: i64, state: str, day: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE services SET state = $state WHERE id = $id".exec()?
+    let seen: Option<str> = sql"SELECT state FROM days WHERE service_id = $id AND day = $day".scalar_opt<str>()?
+    match seen {
+        .Some(previous) => {
+            let keep: status.state.State = status.state.worst(status.state.of(previous), status.state.of(state))
+            let word: str = status.state.key(keep)
+            let _ = sql"UPDATE days SET state = $word WHERE service_id = $id AND day = $day".exec()?
+        },
+        .None => {
+            let _ = sql"INSERT INTO days(service_id, day, state) VALUES($id, $day, $state)".exec()?
+        },
+    }
+}
+
+pub fn service_delete(id: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        let _ = tx.exec(sql"DELETE FROM days WHERE service_id = $id")?
+        tx.exec(sql"DELETE FROM services WHERE id = $id")?
+    })?;
+}
+
+/// Every recorded day at or after `from`, oldest first, for the strips on the public page.
+pub fn days_since(from: str) -> Vec<DayRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT service_id, day, state FROM days WHERE day >= $from ORDER BY day".query_as<DayRow>()?
+}
+
+/// Days recorded for one service at or after `from`.
+pub fn days_for(service_id: i64, from: str) -> Vec<DayRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT service_id, day, state FROM days WHERE service_id = $service_id AND day >= $from ORDER BY day".query_as<DayRow>()?
+}
+
+pub fn incidents_open() -> Vec<IncidentRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, service_id, title, body, open, opened_at, resolved_at FROM incidents WHERE open = 1 ORDER BY opened_at DESC, id DESC".query_as<IncidentRow>()?
+}
+
+pub fn incidents_recent(limit: i64) -> Vec<IncidentRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, service_id, title, body, open, opened_at, resolved_at FROM incidents ORDER BY opened_at DESC, id DESC LIMIT $limit".query_as<IncidentRow>()?
+}
+
+pub fn incident_count() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM incidents".scalar<i64>()?
+}
+
+pub fn incident_open_count() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM incidents WHERE open = 1".scalar<i64>()?
+}
+
+/// `service_id` 0 means the incident is about the whole platform.
+pub fn incident_create(service_id: i64, title: str, body: str, stamp: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"INSERT INTO incidents(service_id, title, body, open, opened_at) VALUES($service_id, $title, $body, 1, $stamp)".exec()?
+}
+
+pub fn incident_resolve(id: i64, stamp: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE incidents SET open = 0, resolved_at = $stamp WHERE id = $id".exec()?
+}
+
+pub fn incidents_since(from: str) -> Vec<IncidentRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, service_id, title, body, open, opened_at, resolved_at FROM incidents WHERE opened_at >= $from ORDER BY opened_at".query_as<IncidentRow>()?
+}
+
+/// Creates the four services a fresh install starts with, once.
+pub fn seed() needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let known: i64 = service_count()?
+    if known > 0i64 { return }
+    let stamp: str = platform.db.now()
+    for slug in status.brand.SEED_SERVICES {
+        let name: str = match slug {
+            "api" => "API",
+            "site" => "Website",
+            "jobs" => "Background jobs",
+            _ => "Database",
+        }
+        let description: str = match slug {
+            "api" => "The HTTP API every client calls.",
+            "site" => "The marketing site and the dashboard people sign in to.",
+            "jobs" => "Queued work: mail, exports, scheduled reports.",
+            _ => "Primary Postgres, with its read replica.",
+        }
+        let _ = service_create(slug.clone(), name, description, stamp.clone())?
+    }
+}

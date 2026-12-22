@@ -1,0 +1,80 @@
+/// The four states a service can be in, and the arithmetic the page and the report share.
+namespace status.state
+
+pub enum State {
+    Operational,
+    Degraded,
+    Down,
+    Maintenance,
+}
+
+/// `operational`, `degraded`, `down`, `maintenance` — the word the API and the store use.
+pub fn key(s: State) -> str {
+    match s {
+        .Operational => "operational",
+        .Degraded => "degraded",
+        .Down => "down",
+        .Maintenance => "maintenance",
+    }
+}
+
+/// The word on the page.
+pub fn label(s: State) -> str {
+    match s {
+        .Operational => "Operational",
+        .Degraded => "Degraded",
+        .Down => "Down",
+        .Maintenance => "Maintenance",
+    }
+}
+
+/// The class the stylesheet colours it with.
+pub fn tone(s: State) -> str {
+    match s {
+        .Operational => "ok",
+        .Degraded => "warn",
+        .Down => "bad",
+        .Maintenance => "idle",
+    }
+}
+
+/// The state a stored string names; anything unknown is `operational` rather than a failure that
+/// would hide a whole service from the page.
+pub fn of(text: str) -> State {
+    match text {
+        "degraded" => .Degraded,
+        "down" => .Down,
+        "maintenance" => .Maintenance,
+        _ => .Operational,
+    }
+}
+
+/// How bad a state is, for the day a service has more than one recorded state.
+pub fn severity(s: State) -> i64 {
+    match s {
+        .Operational => 0i64,
+        .Maintenance => 1i64,
+        .Degraded => 2i64,
+        .Down => 3i64,
+    }
+}
+
+/// The worse of two states.
+pub fn worst(a: State, b: State) -> State {
+    if severity(a) >= severity(b) { a } else { b }
+}
+
+/// The state of everything: down if any service is down, then degraded, then maintenance.
+pub fn overall(states: Vec<State>) -> State {
+    let out: State = .Operational
+    for s in states {
+        out = worst(out, s)
+    }
+    out
+}
+
+/// Uptime in basis points over the days counted: a day is up unless it was down or degraded.
+pub fn uptime_bps(days_recorded: i64, days_up: i64) -> i64 {
+    if days_recorded <= 0i64 { return 10000i64 }
+    platform.web.round_div(days_up * 10000i64, days_recorded)
+}

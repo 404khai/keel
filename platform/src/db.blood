@@ -83,6 +83,17 @@ pub fn add_days(date: str, days: u64) -> Option<str> {
     .Some(std.time.format_civil(std.time.utc(moved), "%F"))
 }
 
+/// `date` (`YYYY-MM-DD`) moved `days` backwards (`days` < 0) or forwards, or `None` when either
+/// end is out of range.
+pub fn shift_days(date: str, days: i64) -> Option<str> {
+    let day: std.time.Date = std.time.parse_date(date) catch { _ => return .None }
+    let moved: std.time.Date = match std.time.add_days_checked(day, days) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    .Some(std.time.format_date(moved))
+}
+
 /// The first ten characters of an RFC 3339 timestamp, which are its date.
 pub fn date_of(stamp: str) -> str {
     if stamp.len() < 10u64 { return "2000-01-01" }

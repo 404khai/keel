@@ -1,0 +1,123 @@
+/// Writing JSON by hand, safely: an object builder whose string values are escaped here and never
+/// by the caller, and a response constructor for the finished text.
+///
+/// `std.json.encode` covers any type with a derived codec; this is for the shapes an app builds
+/// from rows at request time, where naming a struct per endpoint would be more code than the
+/// answer.
+namespace platform.json
+
+/// An object under construction. Values are stored already encoded, so order is the insertion
+/// order and an empty value is simply never added.
+pub struct Object {
+    fields: Vec<(str, str)>,
+}
+
+pub fn object() -> Object {
+    Object { fields: [] }
+}
+
+/// Adds a string value, quoted and escaped here.
+pub fn put(mut o: Object, key: str, value: str) {
+    o.fields.push((key.clone(), quote(value)))
+}
+
+/// Adds a number.
+pub fn put_num(mut o: Object, key: str, value: i64) {
+    let text: str = ""
+    text.push_i64(value)
+    o.fields.push((key.clone(), text))
+}
+
+/// Adds a value the caller has already encoded: `true`, `null`, an array or a nested object.
+pub fn put_raw(mut o: Object, key: str, encoded: str) {
+    o.fields.push((key.clone(), encoded.clone()))
+}
+
+/// The object as text: `{"key":"value","n":1}`.
+pub fn finish(o: Object) -> str {
+    let out: str = "{"
+    let first: bool = true
+    for (key, value) in o.fields {
+        if !first { out.push(",") }
+        first = false
+        out.push(quote(key))
+        out.push(":")
+        out.push(value)
+    }
+    out.push("}")
+    out
+}
+
+/// `items`, each already encoded, as a JSON array.
+pub fn array(items: Vec<str>) -> str {
+    let out: str = "["
+    let first: bool = true
+    for item in items {
+        if !first { out.push(",") }
+        first = false
+        out.push(item)
+    }
+    out.push("]")
+    out
+}
+
+/// `text` as a JSON string literal, with everything outside printable ASCII escaped so the
+/// document is valid UTF-8 JSON whatever the input claimed to be.
+pub fn quote(text: str) -> str {
+    let out: str = "\""
+    let i: u64 = 0u64
+    while i < text.len() {
+        let b: u8 = text.byte(i)
+        if b == '"' {
+            out.push("\\\"")
+        } else if b == '\\' {
+            out.push("\\\\")
+        } else if b == '\n' {
+            out.push("\\n")
+        } else if b == '\r' {
+            out.push("\\r")
+        } else if b == '\t' {
+            out.push("\\t")
+        } else if b < 0x20u8 {
+            push_escape(mut out, b)
+        } else if b < 0x80u8 {
+            out.push_byte(b)
+        } else {
+            let width: u64 = utf8_width(b)
+            if i + width <= text.len() {
+                out.push(text[i..i + width].clone())
+            }
+            i = i + width
+            continue
+        }
+        i = i + 1u64
+    }
+    out.push("\"")
+    out
+}
+
+fn push_escape(mut out: str, b: u8) {
+    out.push("\\u00")
+    let hex: str = "0123456789abcdef"
+    out.push_byte(hex.byte((b / 16u8).to_u64()))
+    out.push_byte(hex.byte((b % 16u8).to_u64()))
+}
+
+fn utf8_width(b: u8) -> u64 {
+    if b >= 0xF0u8 { return 4u64 }
+    if b >= 0xE0u8 { return 3u64 }
+    if b >= 0xC0u8 { return 2u64 }
+    1u64
+}
+
+/// A JSON response from text this module built.
+pub fn text(status: u16, move body: str) -> http.Response {
+    http.Response.text(status, move body).with_content_type("application/json; charset=utf-8")
+}
+
+/// A JSON refusal: `{"error":"..."}` with `status`.
+pub fn error(status: u16, message: str) -> http.Response {
+    let doc: Object = object()
+    put(mut doc, "error", message)
+    text(status, finish(doc))
+}

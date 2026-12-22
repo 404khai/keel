@@ -1,0 +1,90 @@
+/// The board's stylesheet and favicon, served from the binary.
+namespace status.web.assets
+
+pub const CSS: str = r###"
+:root{--ink:#14161a;--muted:#6f6a61;--paper:#fbfaf7;--line:#e7e2d8;--accent:#1f3a5f;--ok:#3f7d5a;--warn:#b8862b;--bad:#b23b3b;--idle:#6b7280}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 ui-sans-serif,system-ui,-apple-system,sans-serif}
+a{color:var(--accent)}
+header.top{display:flex;justify-content:space-between;align-items:center;padding:18px 28px;border-bottom:1px solid var(--line)}
+header.top .brand{font:600 18px/1 ui-serif,Georgia,serif;letter-spacing:.01em;text-decoration:none;color:var(--ink)}
+header.top nav{display:flex;gap:18px;align-items:center;font-size:14px}
+header.top nav a{text-decoration:none;color:var(--muted)}
+header.top nav a.btn{color:#fff;background:var(--accent);padding:7px 13px;border-radius:7px}
+.board{max-width:860px;margin:32px auto 60px;padding:0 24px}
+.board.narrow{max-width:520px}
+.banner{display:flex;gap:18px;align-items:center;padding:22px 24px;border-radius:14px;background:#fff;border:1px solid var(--line)}
+.banner .dot{width:14px;height:14px;border-radius:50%;flex:0 0 auto}
+.banner.ok .dot{background:var(--ok)}
+.banner.warn .dot{background:var(--warn)}
+.banner.bad .dot{background:var(--bad)}
+.banner.idle .dot{background:var(--idle)}
+.banner h1{font:500 24px/1.2 ui-serif,Georgia,serif;margin:0 0 4px}
+.banner p{margin:0;color:var(--muted);font-size:14px}
+.banner .stamp{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap}
+.panel{margin-top:22px;background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.panel.pad{padding:22px 24px}
+.panel-head{display:flex;justify-content:space-between;align-items:center;padding:16px 24px;border-bottom:1px solid var(--line)}
+.panel-head h2{font:500 17px/1.2 ui-serif,Georgia,serif;margin:0}
+.chip{font-size:12px;text-decoration:none;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 10px}
+.row{display:flex;gap:8px;align-items:center}
+.service{padding:16px 24px;border-bottom:1px solid var(--line)}
+.service:last-child{border-bottom:none}
+.line{display:flex;justify-content:space-between;gap:18px;align-items:flex-start}
+.name{font-weight:600}
+.desc{color:var(--muted);font-size:13px}
+.side{display:flex;gap:12px;align-items:center;white-space:nowrap}
+.uptime{font-variant-numeric:tabular-nums;font-size:14px}
+.pill{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--line)}
+.pill.ok{color:var(--ok);background:#f1f7f3;border-color:#cfe4d8}
+.pill.warn{color:var(--warn);background:#fdf6e8;border-color:#f0e2c0}
+.pill.bad{color:var(--bad);background:#fdf0f0;border-color:#f2cccc}
+.pill.idle{color:var(--idle);background:#f4f4f5;border-color:#e3e3e6}
+.strip{display:flex;gap:3px;margin-top:12px;height:22px;align-items:flex-end}
+.strip .cell{flex:1 1 auto;min-width:3px;height:100%;border-radius:2px;background:#e8ecf0}
+.strip .cell.ok{background:#cfe4d8}
+.strip .cell.warn{background:#f0e2c0}
+.strip .cell.bad{background:#f2cccc}
+.strip .cell.idle{background:#e3e3e6}
+.incident{padding:16px 24px;border-bottom:1px solid var(--line)}
+.incident:last-child{border-bottom:none}
+.incident h3{margin:2px 0 6px;font-size:15px}
+.incident p{margin:0;color:var(--muted);font-size:14px}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.empty{padding:22px 24px;color:var(--muted);font-size:14px}
+footer.foot{display:flex;justify-content:space-between;max-width:860px;margin:0 auto;padding:22px 24px 40px;color:var(--muted);font-size:12px}
+footer.foot a{color:var(--muted)}
+.shell{display:flex;min-height:100vh}
+.rail{width:230px;flex:0 0 230px;border-right:1px solid var(--line);padding:20px 16px;display:flex;flex-direction:column;gap:6px}
+.rail .brand{font:600 17px/1 ui-serif,Georgia,serif;text-decoration:none;color:var(--ink);margin-bottom:12px}
+.rail .nav{display:flex;flex-direction:column;gap:2px;font-size:14px}
+.rail .nav a{text-decoration:none;color:var(--ink);padding:7px 10px;border-radius:7px}
+.rail .nav a.on{background:#eef2f7;color:var(--accent);font-weight:600}
+.rail .group{margin:12px 0 4px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.rail .foot{margin-top:auto;font-size:12px;color:var(--muted)}
+.main{flex:1 1 auto;padding:26px 30px 60px;max-width:1000px}
+.page-head{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;margin-bottom:18px}
+.page-head h1{font:500 26px/1.2 ui-serif,Georgia,serif;margin:0}
+.page-head .sub{color:var(--muted);font-size:14px;margin-top:2px}
+.btn{display:inline-block;border:1px solid var(--line);background:#fff;color:var(--ink);padding:8px 14px;border-radius:8px;font-size:14px;text-decoration:none;cursor:pointer}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.ghost{background:transparent}
+.btn.small{padding:5px 10px;font-size:13px}
+.btn.danger{color:var(--bad);border-color:#f2cccc}
+.inline{display:inline-block;margin-right:6px}
+.row-line{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid var(--line)}
+.row-line:last-of-type{border-bottom:none}
+.field{margin-bottom:14px}
+.field label{display:block;font-size:12px;color:var(--muted);margin-bottom:5px}
+.field input,.field textarea{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:#fff;font:inherit;font-size:14px}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.notice{padding:10px 14px;border-radius:8px;font-size:14px;margin-bottom:14px}
+.notice.ok{background:#f1f7f3;color:var(--ok);border:1px solid #cfe4d8}
+.notice.err{background:#fdf0f0;color:var(--bad);border:1px solid #f2cccc}
+h2{font:500 17px/1.2 ui-serif,Georgia,serif;margin:0 0 10px}
+h3{font-size:14px;margin:0 0 8px}
+"###
+
+pub const FAVICON: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\"><rect width=\"32\" height=\"32\" rx=\"7\" fill=\"#1f3a5f\"/><circle cx=\"16\" cy=\"16\" r=\"5\" fill=\"#fbfaf7\"/></svg>"

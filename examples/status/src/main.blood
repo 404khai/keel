@@ -1,0 +1,43 @@
+/// Signal — a status page and its editor as one binary.
+///
+/// `signal --port 8080` opens the SQLite store beside the binary, brings its schema up to date,
+/// creates the four services a fresh install starts with, prints the one-time administrator
+/// password, and serves the public page and the editor from a single process.
+namespace status
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    provide { std.sys.Host } {
+        let started: u64 = std.sys.Clock.now()
+        let config: platform.boot.Config = platform.boot.Config {
+            name: status.brand.NAME,
+            version: status.brand.VERSION,
+            store: status.brand.STORE,
+            cookie: status.brand.COOKIE,
+            insecure_env: status.brand.INSECURE_COOKIES_ENV,
+            email_env: status.brand.ADMIN_EMAIL_ENV,
+            password_env: status.brand.ADMIN_PASSWORD_ENV,
+            migrations: status.db.migrations(),
+        }
+        try {
+            provide { sql.sqlite.Open(status.brand.STORE, .{}) } {
+                if platform.boot.prepare(config.clone()) {
+                    let seeded: i64 = try {
+                        status.store.seed()?
+                        1i64
+                    } catch {
+                        _ => 0i64,
+                    }
+                    let _ = seeded
+                }
+                provide { status.web.app.App(started) } {
+                    platform.boot.start(config)
+                }
+            }
+        } catch {
+            _ => {
+                let _ = std.sys.Stdio.eprintln("error: signal could not start; is ${status.brand.STORE} writable?")
+                1u8
+            }
+        }
+    }
+}

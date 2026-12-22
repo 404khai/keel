@@ -1,0 +1,54 @@
+# Caddyfile — TLS termination + reverse proxy in front of a single-binary Keel
+#
+# Keel speaks plain HTTP on purpose (Blood's TLS is unaudited pre-alpha).
+# Caddy terminates TLS at the edge and forwards plain HTTP to the one upstream.
+#
+# FOR A REAL DOMAIN, TWO LINES CHANGE:
+#   1. this site address -> `https://keel.example.com {`   (drop the :8443s)
+#   2. this TLS line      -> `tls you@example.com`         (ACME; drop `tls internal`)
+#   ...and delete `auto_https disable_redirects` below so Caddy can own :80 -> :443.
+#   Then uncomment the HSTS block at the bottom. Nothing else changes.
+{
+	# Keep the local admin endpoint off; this runs unattended.
+	admin off
+	# No :80 listener — unprivileged port, nothing to redirect from.
+	# (A real deployment drops this and lets Caddy own :80 -> :443.)
+	auto_https disable_redirects
+}
+
+# localhost + the loopback IP so `curl --resolve`-free tests against either work.
+https://localhost:8443, https://127.0.0.1:8443 {
+	# Caddy's own CA. No domain, no DNS, no ACME — clients trust the root once.
+	tls internal
+
+	# Compress text; never touches the PDF/Wasm binary paths meaningfully.
+	encode zstd gzip
+
+	reverse_proxy 127.0.0.1:8080 {
+		# Let the upstream see the real client request, not Caddy's hop.
+		header_up Host {host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+		header_up X-Real-IP {remote_host}
+
+		# No buffering, no coalescing: every write goes out as the app makes it,
+		# so streamed bodies and slow routes keep their natural timing.
+		flush_interval -1
+
+		# Pass the app's response headers (incl. X-Request-Id) through untouched.
+		header_down -Server
+		header_down -Alt-Svc
+	}
+
+	# HSTS / security headers live HERE, at the edge, not in the app:
+	# they are properties of the public transport, and the app is deliberately
+	# TLS-agnostic. Keel already sets Secure/HttpOnly/SameSite=Lax cookies
+	# itself, so nothing is lost by keeping headers out of the binary.
+	#
+	# Uncomment for a real domain ONLY. Never send HSTS from a hostname served
+	# by an internal CA — browsers would then pin HTTPS for a year and refuse
+	# the cert on every other use of that name.
+	# header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	# header X-Content-Type-Options "nosniff"
+	# header Referrer-Policy "strict-origin-when-cross-origin"
+}

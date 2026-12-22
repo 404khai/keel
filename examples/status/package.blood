@@ -1,0 +1,11 @@
+Package {
+    name: "status"
+    src: "src"
+    version: "0.1.0"
+    entry: "status.main"
+    deps: [
+        Dep { name: "platform", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

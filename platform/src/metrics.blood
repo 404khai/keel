@@ -66,8 +66,9 @@ pub fn text(samples: Vec<Sample>) -> str {
 }
 
 fn labels_text(labels: Vec<(str, str)>) -> str {
-    let out: str = "{"
+    let out: str = ""
     if labels.len() == 0u64 { return out }
+    out.push("{")
     let first: bool = true
     for (key, value) in labels {
         if !first { out.push(",") }

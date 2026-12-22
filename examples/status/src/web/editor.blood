@@ -1,0 +1,205 @@
+/// The public board: services with their state, a thirty-day strip, open incidents, and an editor
+/// behind one password that flips a state or writes an incident down.
+namespace status.web.editor
+
+/// The sign-in page; `problem` is shown above the form when a post was refused.
+pub fn login_page(problem: str, email: str) -> http.Response {
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(2048u64)
+    status.web.page.public_open(mut b, "Sign in")
+    b.raw("<main class=\"board narrow\"><section class=\"panel pad\"><h1>Sign in to the editor.</h1>")
+    b.raw("<p class=\"muted small\">One account, one password, stored as an Argon2id digest in the same file as the board.</p>")
+    platform.view.notice(mut b, problem, false)
+    b.raw("<form method=\"post\" action=\"/login\">")
+    platform.view.text_field(mut b, "email", "Email", email, "you@example.com")
+    b.raw("<div class=\"field\"><label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\"></div>")
+    b.raw("<button class=\"btn primary\" type=\"submit\">Sign in</button></form></section></main>")
+    status.web.page.public_close(mut b)
+    http.Response.html(200u16, b.finish())
+}
+
+pub fn do_login(req: http.Request) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env, std.sys.Clock } {
+    let pairs: Vec<(str, str)> = platform.web.form_pairs(req)
+    let email: str = platform.web.field_trimmed(pairs.clone(), "email")
+    let password: str = platform.web.field(pairs, "password")
+    let user: Option<i64> = platform.session.authenticate(email.clone(), password)
+    let id: i64 = match user {
+        .Some(v) => v,
+        .None => return login_page("That email and password do not match an account.", email),
+    }
+    let session: platform.session.Session = match platform.session.open_session(id) {
+        .Some(v) => v,
+        .None => return login_page("The store refused to open a session. Try again.", email),
+    }
+    let cookie: str = platform.session.cookie_value(session.sid, status.brand.session_options())
+    platform.web.redirect("/admin").with_added_header("Set-Cookie", cookie)
+}
+
+pub fn do_logout(req: http.Request) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env, std.sys.Clock } {
+    match platform.session.session_of(req, status.brand.session_options()) {
+        .Some(open) => platform.session.close_session(open.sid),
+        .None => (),
+    }
+    let clearing: str = platform.session.clear_cookie(status.brand.session_options())
+    platform.web.redirect("/login").with_added_header("Set-Cookie", clearing)
+}
+
+/// The editor: every service with its state buttons, the incident form, and what is open.
+pub fn dashboard(session: platform.session.Session, flash: str, problem: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let rows: Vec<status.store.ServiceRow> = status.store.services_all() catch {
+        _ => return status.web.page.fault("The store could not be read."),
+    }
+    let open: Vec<status.store.IncidentRow> = status.store.incidents_open() catch { _ => [] }
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(6144u64 + rows.len() * 420u64)
+    status.web.page.shell_open(mut b, "Editor", "editor", session)
+    platform.view.page_head(mut b, "Editor", "What the page says, and why.")
+    b.raw("<a class=\"btn primary\" href=\"/\" target=\"_blank\">Open the board</a>")
+    platform.view.page_head_end(mut b)
+    platform.view.notice(mut b, flash, true)
+    platform.view.notice(mut b, problem, false)
+
+    b.raw("<div class=\"panel pad\"><h2>Services</h2>")
+    for row in rows.clone() {
+        let state: status.state.State = status.state.of(row.state.clone())
+        b.raw("<div class=\"row-line\"><div><div class=\"name\">")
+        b.text(row.name.clone())
+        b.raw("</div><div class=\"small muted mono\">/api/services/")
+        b.text(row.slug.clone())
+        b.raw("</div></div><div class=\"row\">")
+        platform.view.badge(mut b, status.state.label(state), status.state.tone(state))
+        for option in [status.state.State.Operational, .Degraded, .Down, .Maintenance] {
+            b.raw("<form method=\"post\" action=\"/admin/services/${row.id}/state\" class=\"inline\">")
+            platform.view.csrf_field(mut b, session.csrf)
+            b.raw("<input type=\"hidden\" name=\"state\" value=\"")
+            b.text(status.state.key(option))
+            b.raw("\"><button class=\"btn ghost small\" type=\"submit\">")
+            b.text(status.state.label(option))
+            b.raw("</button></form>")
+        }
+        b.raw("<form method=\"post\" action=\"/admin/services/${row.id}/delete\" class=\"inline\">")
+        platform.view.csrf_field(mut b, session.csrf)
+        b.raw("<button class=\"btn danger small\" type=\"submit\">Remove</button></form></div></div>")
+    }
+    b.raw("<h3 style=\"margin-top:22px\">Add a service</h3>")
+    b.raw("<form method=\"post\" action=\"/admin/services\">")
+    platform.view.csrf_field(mut b, session.csrf)
+    b.raw("<div class=\"grid-2\">")
+    platform.view.text_field(mut b, "name", "Name", "", "Search")
+    platform.view.text_field(mut b, "slug", "Slug", "", "search")
+    b.raw("</div>")
+    platform.view.text_field(mut b, "description", "Description", "", "What this service does, in one line.")
+    b.raw("<button class=\"btn primary\" type=\"submit\">Add service</button></form></div>")
+
+    b.raw("<div class=\"panel pad\" style=\"margin-top:22px\"><h2>Incidents</h2>")
+    if open.len() == 0u64 {
+        b.raw("<p class=\"muted small\">Nothing is open.</p>")
+    } else {
+        for incident in open {
+            b.raw("<div class=\"row-line\"><div><div class=\"name\">")
+            b.text(incident.title.clone())
+            b.raw("</div><div class=\"small muted\">")
+            b.text(platform.fmt.pretty_stamp(incident.opened_at.clone()))
+            b.raw("</div></div><form method=\"post\" action=\"/admin/incidents/${incident.id}/resolve\" class=\"inline\">")
+            platform.view.csrf_field(mut b, session.csrf)
+            b.raw("<button class=\"btn small\" type=\"submit\">Resolve</button></form></div>")
+        }
+    }
+    b.raw("<h3 style=\"margin-top:22px\">Write an incident</h3>")
+    b.raw("<form method=\"post\" action=\"/admin/incidents\">")
+    platform.view.csrf_field(mut b, session.csrf)
+    platform.view.text_field(mut b, "title", "What is wrong", "", "Checkout requests are timing out")
+    platform.view.area_field(mut b, "body", "What you know", "", 3u64)
+    b.raw("<button class=\"btn primary\" type=\"submit\">Open an incident</button></form></div>")
+    status.web.page.shell_close(mut b, session)
+    http.Response.html(200u16, b.finish())
+}
+
+pub fn service_create(req: http.Request, session: platform.session.Session) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let pairs: Vec<(str, str)> = platform.web.form_pairs(req)
+    let name: str = platform.web.field_trimmed(pairs.clone(), "name")
+    let slug: str = slug_of(platform.web.field_trimmed(pairs.clone(), "slug"))
+    let description: str = platform.web.field_trimmed(pairs, "description")
+    if name.len() == 0u64 {
+        return dashboard(session, "", "A service needs a name.")
+    }
+    if slug.len() < 2u64 {
+        return dashboard(session, "", "A service needs a slug of at least two letters or digits.")
+    }
+    let taken: Option<status.store.ServiceRow> = status.store.service_by_slug(slug.clone()) catch { _ => .None }
+    if taken is .Some(_) { return dashboard(session, "", "There is already a service at /api/services/${slug}.") }
+    let stamp: str = platform.db.now()
+    let _ = status.store.service_create(slug, name, description, stamp) catch {
+        _ => return status.web.page.fault("The store refused that service."),
+    }
+    platform.web.redirect("/admin?saved=1")
+}
+
+/// `set_state`: one of the four words, and the day is recorded alongside it.
+pub fn service_set_state(req: http.Request, session: platform.session.Session, id: i64) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let pairs: Vec<(str, str)> = platform.web.form_pairs(req)
+    let word: str = platform.web.field_trimmed(pairs, "state")
+    let state: status.state.State = status.state.of(word.clone())
+    if status.state.key(state) != word {
+        return dashboard(session, "", "That is not a state a service can be in.")
+    }
+    let day: str = platform.db.today()
+    status.store.service_set_state(id, word, day) catch {
+        _ => return status.web.page.fault("The store refused that change."),
+    }
+    platform.web.redirect("/admin?saved=1")
+}
+
+pub fn service_delete(req: http.Request, session: platform.session.Session, id: i64) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let _ = req
+    status.store.service_delete(id) catch {
+        _ => return status.web.page.fault("The store refused that delete."),
+    }
+    let _ = session
+    platform.web.redirect("/admin?saved=1")
+}
+
+pub fn incident_create(req: http.Request, session: platform.session.Session) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let pairs: Vec<(str, str)> = platform.web.form_pairs(req)
+    let title: str = platform.web.field_trimmed(pairs.clone(), "title")
+    let body: str = platform.web.field_trimmed(pairs, "body")
+    if title.len() == 0u64 {
+        return dashboard(session, "", "An incident needs a title: one line on what is wrong.")
+    }
+    let stamp: str = platform.db.now()
+    let _ = status.store.incident_create(0i64, title, body, stamp) catch {
+        _ => return status.web.page.fault("The store refused that incident."),
+    }
+    platform.web.redirect("/admin?saved=1")
+}
+
+pub fn incident_resolve(req: http.Request, session: platform.session.Session, id: i64) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let _ = req
+    let stamp: str = platform.db.now()
+    status.store.incident_resolve(id, stamp) catch {
+        _ => return status.web.page.fault("The store refused that change."),
+    }
+    let _ = session
+    platform.web.redirect("/admin?saved=1")
+}
+
+/// A slug: lowercase letters, digits and single hyphens, from whatever was typed.
+pub fn slug_of(text: str) -> str {
+    let out: str = ""
+    let last_dash: bool = false
+    for i in 0..text.len() {
+        let c: u8 = text.byte(i)
+        let lower: u8 = if c >= 'A' && c <= 'Z' { c + 32u8 } else { c }
+        if (lower >= 'a' && lower <= 'z') || (lower >= '0' && lower <= '9') {
+            out.push_byte(lower)
+            last_dash = false
+        } else if (lower == '-' || lower == '_' || lower == ' ') && !last_dash && out.len() > 0u64 {
+            out.push_byte('-')
+            last_dash = true
+        }
+    }
+    while out.len() > 0u64 && out.byte(out.len() - 1u64) == '-' {
+        let keep: u64 = out.len() - 1u64
+        let head: str = out[0u64..keep].clone()
+        out = head
+    }
+    out
+}

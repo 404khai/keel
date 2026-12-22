@@ -1,0 +1,130 @@
+/// HTTP tests for the status app: the public board, the JSON API, the PDF, and the editor's
+/// session and CSRF gates, all through the real router.
+namespace status.http_tests
+
+const FORM: str = "application/x-www-form-urlencoded"
+
+fn signed_in() -> platform.session.Session needs { sql.Db, std.sys.Random, std.sys.Env, std.sys.Clock } {
+    let digest: str = platform.session.new_digest("status-page-pass") ?? ""
+    let now: str = platform.db.now()
+    let email: str = "me@signal.test"
+    let _ = sql"INSERT INTO users(email, digest, created_at) VALUES($email, $digest, $now)".exec() catch { _ => 0i64 }
+    let found: Option<i64> = sql"SELECT id FROM users WHERE email = $email".scalar_opt<i64>() catch { _ => .None }
+    let id: i64 = match found {
+        .Some(v) => v,
+        .None => 0i64,
+    }
+    platform.session.open_session(id) ?? platform.session.Session { sid: "", user_id: id, email: "me@signal.test", csrf: "" }
+}
+
+fn cookie_of(session: platform.session.Session) -> str needs { sql.Db, std.sys.Random, std.sys.Env } {
+    let value: str = platform.session.cookie_value(session.sid, status.brand.session_options())
+    let parts: Vec<str> = std.text.split(value, ";")
+    if parts.len() == 0u64 { return "" }
+    parts[0].clone()
+}
+
+test "the board and the API answer without a session" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory } {
+            platform.db.migrate(status.db.migrations())?
+            status.store.seed()?
+            provide { status.web.app.App(0u64) } {
+                let board: http.TestRes = http.call_req(http.TestReq.get("/"))
+                assert board.status == 200u16
+                assert std.text.contains(board.body_text()?, "All systems operational")
+                assert std.text.contains(board.body_text()?, "Website")
+
+                let api: http.TestRes = http.call_req(http.TestReq.get("/api/status"))
+                assert api.status == 200u16
+                assert std.text.contains(api.body_text()?, "\"status\":\"operational\"")
+                assert std.text.contains(api.body_text()?, "\"uptime_basis_points\":10000")
+
+                let one: http.TestRes = http.call_req(http.TestReq.get("/api/services/api"))
+                assert one.status == 200u16
+                assert std.text.contains(one.body_text()?, "\"slug\":\"api\"")
+
+                let missing: http.TestRes = http.call_req(http.TestReq.get("/api/services/nope"))
+                assert missing.status == 404u16
+
+                let report: http.TestRes = http.call_req(http.TestReq.get("/report.pdf"))
+                assert report.status == 200u16
+                assert std.text.contains(report.body_text()?, "%PDF-1.4")
+
+                let health: http.TestRes = http.call_req(http.TestReq.get("/healthz"))
+                assert health.status == 200u16
+                assert health.body_text()? == "ok\n"
+
+                let metrics: http.TestRes = http.call_req(http.TestReq.get("/metrics"))
+                assert std.text.contains(metrics.body_text()?, "signal_status")
+                assert std.text.contains(metrics.body_text()?, "signal_service_up{service=\"api\"")
+
+                let history: http.TestRes = http.call_req(http.TestReq.get("/history"))
+                assert history.status == 200u16
+            }
+        }
+    }
+}
+
+test "the editor refuses a stranger and a form without a token" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory } {
+            platform.db.migrate(status.db.migrations())?
+            status.store.seed()?
+            provide { status.web.app.App(0u64) } {
+                let stranger: http.TestRes = http.call_req(http.TestReq.get("/admin"))
+                assert stranger.status == 303u16
+
+                let session: platform.session.Session = signed_in()
+                let cookie: str = cookie_of(session)
+
+                let editor: http.TestRes = http.call_req(http.TestReq.get("/admin").header("Cookie", cookie.clone()))
+                assert editor.status == 200u16
+                assert std.text.contains(editor.body_text()?, "Add a service")
+
+                let posted: http.TestRes = http.call_req(http.TestReq.post("/admin/services")
+                    .header("Cookie", cookie.clone())
+                    .header("Content-Type", FORM)
+                    .body_text("name=Cache&slug=cache"))
+                assert posted.status == 400u16
+            }
+        }
+    }
+}
+
+test "a state change and an incident reach the public page" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory } {
+            platform.db.migrate(status.db.migrations())?
+            status.store.seed()?
+            provide { status.web.app.App(0u64) } {
+                let session: platform.session.Session = signed_in()
+                let cookie: str = cookie_of(session)
+                let rows: Vec<status.store.ServiceRow> = status.store.services_all()?
+                let api_id: i64 = rows[0].id
+
+                let changed: http.TestRes = http.call_req(http.TestReq.post("/admin/services/${api_id}/state")
+                    .header("Cookie", cookie.clone())
+                    .header("Content-Type", FORM)
+                    .body_text("csrf=${session.csrf}&state=degraded"))
+                assert changed.status == 303u16
+
+                let board: http.TestRes = http.call_req(http.TestReq.get("/"))
+                assert std.text.contains(board.body_text()?, "Some systems are degraded")
+
+                let api: http.TestRes = http.call_req(http.TestReq.get("/api/status"))
+                assert std.text.contains(api.body_text()?, "\"state\":\"degraded\"")
+
+                let opened: http.TestRes = http.call_req(http.TestReq.post("/admin/incidents")
+                    .header("Cookie", cookie.clone())
+                    .header("Content-Type", FORM)
+                    .body_text("csrf=${session.csrf}&title=Checkout%20is%20timing%20out&body=Investigating%20now."))
+                assert opened.status == 303u16
+
+                let after: http.TestRes = http.call_req(http.TestReq.get("/"))
+                assert std.text.contains(after.body_text()?, "Checkout is timing out")
+                assert std.text.contains(after.body_text()?, "Open incidents")
+            }
+        }
+    }
+}

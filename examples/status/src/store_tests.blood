@@ -1,0 +1,74 @@
+/// Store tests: the seed, the day roll-up, incidents, and the arithmetic the page shows.
+namespace status.store_tests
+
+test "a fresh store seeds four services and keeps them" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        platform.db.migrate(status.db.migrations())?
+        status.store.seed()?
+        let rows: Vec<status.store.ServiceRow> = status.store.services_all()?
+        assert rows.len() == 4u64
+        assert rows[0].slug == "api"
+        assert rows[0].state == "operational"
+        // A second boot must not double them.
+        status.store.seed()?
+        assert status.store.services_all()?.len() == 4u64
+    }
+}
+
+test "a state change records the day and keeps the worst state that day" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        platform.db.migrate(status.db.migrations())?
+        status.store.seed()?
+        let rows: Vec<status.store.ServiceRow> = status.store.services_all()?
+        let id: i64 = rows[0].id
+        status.store.service_set_state(id, "degraded", "2026-03-12")?
+        status.store.service_set_state(id, "operational", "2026-03-12")?
+        let days: Vec<status.store.DayRow> = status.store.days_for(id, "2026-03-01")?
+        assert days.len() == 1u64
+        assert days[0].state == "degraded"
+        let after: Option<status.store.ServiceRow> = status.store.service(id)?
+        assert after is .Some(current) && current.state == "operational"
+    }
+}
+
+test "incidents open, count and resolve" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        platform.db.migrate(status.db.migrations())?
+        let id: i64 = status.store.incident_create(0i64, "Checkout is timing out", "Investigating.", "2026-03-12T09:00:00Z")?
+        assert id > 0i64
+        assert status.store.incident_open_count()? == 1i64
+        let open: Vec<status.store.IncidentRow> = status.store.incidents_open()?
+        assert open.len() == 1u64
+        assert open[0].title == "Checkout is timing out"
+        status.store.incident_resolve(id, "2026-03-12T10:30:00Z")?
+        assert status.store.incident_open_count()? == 0i64
+        assert status.store.incident_count()? == 1i64
+        let recent: Vec<status.store.IncidentRow> = status.store.incidents_recent(5i64)?
+        assert recent[0].resolved_at == "2026-03-12T10:30:00Z"
+    }
+}
+
+test "uptime is over the whole window, not only the days that went wrong" {
+    // Nothing recorded: a full window is 100%.
+    assert status.state.uptime_bps(30i64, 30i64) == 10000i64
+    // One bad day in thirty.
+    assert status.state.uptime_bps(30i64, 29i64) == 9667i64
+    // An empty window reads as perfect rather than as a division by zero.
+    assert status.state.uptime_bps(0i64, 0i64) == 10000i64
+}
+
+test "the worst state wins, and unknown words are operational" {
+    assert status.state.severity(status.state.State.Operational) == 0i64
+    assert status.state.key(status.state.worst(status.state.State.Operational, status.state.State.Degraded)) == "degraded"
+    assert status.state.key(status.state.worst(status.state.State.Down, status.state.State.Maintenance)) == "down"
+    assert status.state.key(status.state.overall([status.state.State.Operational, status.state.State.Maintenance])) == "maintenance"
+    assert status.state.key(status.state.overall([])) == "operational"
+    assert status.state.key(status.state.of("nonsense")) == "operational"
+    assert status.state.key(status.state.of("down")) == "down"
+}
+
+test "a slug is lowercase, hyphenated and never trailing" {
+    assert status.web.editor.slug_of("Checkout API") == "checkout-api"
+    assert status.web.editor.slug_of("  Payment__Gateway - ") == "payment-gateway"
+    assert status.web.editor.slug_of("!!!") == ""
+}

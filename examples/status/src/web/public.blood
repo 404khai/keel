@@ -1,0 +1,308 @@
+/// The public pages: the status board, the incident history, the JSON API and the PDF report.
+namespace status.web.public
+
+const WINDOW_DAYS: u64 = 30u64
+
+/// One service as the page and the API both read it: the row's own fields, its state, and the
+/// days it was not fully up.
+pub struct Standing {
+    pub id: i64,
+    pub slug: str,
+    pub name: str,
+    pub description: str,
+    pub state: status.state.State,
+    pub uptime_bps: i64,
+    pub days: Vec<(str, status.state.State)>,
+}
+
+/// Every service with its state and its recorded days, newest last.
+pub fn standings() -> Vec<Standing> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let rows: Vec<status.store.ServiceRow> = status.store.services_all()?
+    let from: str = window_start()
+    let window: Vec<str> = window_days(from)
+    let out: Vec<Standing> = Vec.with_capacity(rows.len())
+    for row in rows {
+        let days: Vec<status.store.DayRow> = status.store.days_for(row.id, from.clone())?
+        let recorded: i64 = days.len().to_i64()
+        let up: i64 = 0
+        let bad: i64 = 0
+        for day in days.clone() {
+            if status.state.severity(status.state.of(day.state.clone())) <= 1i64 { up += 1i64 }
+        }
+        let strip: Vec<(str, status.state.State)> = Vec.with_capacity(window.len())
+        for day in window.clone() {
+            let state: status.state.State = state_on(days.clone(), day.clone())
+            if status.state.severity(state) >= 2i64 { bad += 1i64 }
+            strip.push((day.clone(), state))
+        }
+        let _ = recorded
+        let _ = up
+        out.push(Standing {
+            id: row.id,
+            slug: row.slug.clone(),
+            name: row.name.clone(),
+            description: row.description.clone(),
+            state: status.state.of(row.state.clone()),
+            uptime_bps: status.state.uptime_bps(window.len().to_i64(), window.len().to_i64() - bad),
+            days: strip,
+        })
+    }
+    out
+}
+
+/// The first day the page looks back to: `WINDOW_DAYS` days before today, so the strip is
+/// always the same width however much history the store holds.
+pub fn window_start() -> str needs { std.sys.Clock } {
+    let today: str = platform.db.today()
+    platform.db.shift_days(today, -(WINDOW_DAYS.to_i64()) + 1i64) ?? today
+}
+
+/// Every day in the window, oldest first.
+pub fn window_days(from: str) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(WINDOW_DAYS)
+    let day: i64 = 0i64
+    while day < WINDOW_DAYS.to_i64() {
+        match platform.db.shift_days(from.clone(), day) {
+            .Some(text) => out.push(text),
+            .None => (),
+        }
+        day += 1i64
+    }
+    out
+}
+
+/// The state recorded for `day`, or operational when nothing was.
+fn state_on(days: Vec<status.store.DayRow>, day: str) -> status.state.State {
+    for row in days {
+        if row.day == day { return status.state.of(row.state.clone()) }
+    }
+    status.state.State.Operational
+}
+
+/// The status page itself.
+pub fn board() -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let rows: Vec<Standing> = standings() catch {
+        _ => return status.web.page.fault("The store could not be read."),
+    }
+    let open: Vec<status.store.IncidentRow> = status.store.incidents_open() catch { _ => [] }
+    let recent: Vec<status.store.IncidentRow> = status.store.incidents_recent(5i64) catch { _ => [] }
+    let states: Vec<status.state.State> = Vec.with_capacity(rows.len())
+    for row in rows.clone() {
+        states.push(row.state.clone())
+    }
+    let overall: status.state.State = status.state.overall(states)
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(6144u64 + rows.len() * 320u64)
+    status.web.page.public_open(mut b, status.brand.NAME)
+    b.raw("<main class=\"board\"><section class=\"banner ")
+    b.raw(status.state.tone(overall))
+    b.raw("\"><div class=\"dot\"></div><div><h1>")
+    b.text(heading(overall.clone()))
+    b.raw("</h1><p>")
+    b.text(overall_note(overall.clone(), open.len()))
+    b.raw("</p></div><div class=\"stamp\">Updated ")
+    b.text(platform.fmt.pretty_stamp(platform.db.now()))
+    b.raw("</div></section>")
+
+    b.raw("<section class=\"panel\"><div class=\"panel-head\"><h2>Services</h2><div class=\"row\">")
+    b.raw("<a class=\"chip\" href=\"/api/status\">JSON API</a>")
+    b.raw("<a class=\"chip\" href=\"/report.pdf\">PDF report</a></div></div>")
+    if rows.len() == 0u64 {
+        b.raw("<div class=\"empty\">No services yet. Sign in and add one.</div>")
+    } else {
+        for row in rows {
+            b.raw("<div class=\"service\"><div class=\"line\"><div><div class=\"name\">")
+            b.text(row.name.clone())
+            b.raw("</div><div class=\"desc\">")
+            b.text(row.description.clone())
+            b.raw("</div></div><div class=\"side\">")
+            platform.view.badge(mut b, status.state.label(row.state), status.state.tone(row.state))
+            b.raw("<span class=\"uptime\">")
+            b.text(percentage(row.uptime_bps))
+            b.raw(" <span class=\"small muted\">30d</span></span></div></div>")
+            strip(mut b, row.days.clone())
+            b.raw("</div>")
+        }
+    }
+    b.raw("</section>")
+
+    if open.len() > 0u64 {
+        b.raw("<section class=\"panel\"><div class=\"panel-head\"><h2>Open incidents</h2></div>")
+        for incident in open {
+            incident_block(mut b, incident, true)
+        }
+        b.raw("</section>")
+    }
+    if recent.len() > 0u64 {
+        b.raw("<section class=\"panel\"><div class=\"panel-head\"><h2>Recent history</h2>")
+        b.raw("<a class=\"chip\" href=\"/history\">All incidents</a></div>")
+        for incident in recent {
+            incident_block(mut b, incident, false)
+        }
+        b.raw("</section>")
+    }
+    status.web.page.public_close(mut b)
+    http.Response.html(200u16, b.finish())
+}
+
+/// The incident history, every incident the team has written.
+pub fn history() -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let rows: Vec<status.store.IncidentRow> = status.store.incidents_recent(200i64) catch {
+        _ => return status.web.page.fault("The store could not be read."),
+    }
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(4096u64 + rows.len() * 260u64)
+    status.web.page.public_open(mut b, "History")
+    b.raw("<main class=\"board\"><section class=\"panel\"><div class=\"panel-head\"><h2>Incident history</h2>")
+    b.raw("<a class=\"chip\" href=\"/\">Status page</a></div>")
+    if rows.len() == 0u64 {
+        b.raw("<div class=\"empty\">Nothing has gone wrong that anyone wrote down.</div>")
+    } else {
+        for incident in rows {
+            incident_block(mut b, incident, incident.open == 1i64)
+        }
+    }
+    b.raw("</section></main>")
+    status.web.page.public_close(mut b)
+    http.Response.html(200u16, b.finish())
+}
+
+/// `/api/status`: everything the page shows, in one document, for anything that polls it.
+pub fn api() -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let rows: Vec<Standing> = standings() catch {
+        _ => return platform.json.error(503u16, "the store could not be read"),
+    }
+    let open: Vec<status.store.IncidentRow> = status.store.incidents_open() catch { _ => [] }
+    let states: Vec<status.state.State> = Vec.with_capacity(rows.len())
+    for row in rows.clone() {
+        states.push(row.state.clone())
+    }
+    let overall: status.state.State = status.state.overall(states)
+
+    let services: Vec<str> = Vec.with_capacity(rows.len())
+    for row in rows {
+        let doc: platform.json.Object = platform.json.object()
+        platform.json.put(mut doc, "slug", row.slug.clone())
+        platform.json.put(mut doc, "name", row.name.clone())
+        platform.json.put(mut doc, "state", status.state.key(row.state))
+        platform.json.put_num(mut doc, "uptime_basis_points", row.uptime_bps)
+        let days: Vec<str> = Vec.with_capacity(row.days.len())
+        for (day, state) in row.days {
+            let one: platform.json.Object = platform.json.object()
+            platform.json.put(mut one, "day", day.clone())
+            platform.json.put(mut one, "state", status.state.key(state))
+            days.push(platform.json.finish(one))
+        }
+        platform.json.put_raw(mut doc, "days", platform.json.array(days))
+        services.push(platform.json.finish(doc))
+    }
+
+    let incidents: Vec<str> = Vec.with_capacity(open.len())
+    for incident in open {
+        let doc: platform.json.Object = platform.json.object()
+        platform.json.put_num(mut doc, "id", incident.id)
+        platform.json.put(mut doc, "title", incident.title.clone())
+        platform.json.put(mut doc, "opened_at", incident.opened_at.clone())
+        platform.json.put_num(mut doc, "service_id", incident.service_id)
+        incidents.push(platform.json.finish(doc))
+    }
+
+    let doc: platform.json.Object = platform.json.object()
+    platform.json.put(mut doc, "status", status.state.key(overall))
+    platform.json.put(mut doc, "generated_at", platform.db.now())
+    platform.json.put_raw(mut doc, "services", platform.json.array(services))
+    platform.json.put_raw(mut doc, "open_incidents", platform.json.array(incidents))
+    let body: str = platform.json.finish(doc)
+    platform.json.text(200u16, move body).with_added_header("Cache-Control", "no-store")
+}
+
+/// `/api/services/{slug}`: one service, or a 404 in JSON.
+pub fn api_service(slug: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let rows: Vec<Standing> = standings() catch {
+        _ => return platform.json.error(503u16, "the store could not be read"),
+    }
+    for row in rows {
+        if row.slug == slug {
+            let doc: platform.json.Object = platform.json.object()
+            platform.json.put(mut doc, "slug", row.slug.clone())
+            platform.json.put(mut doc, "name", row.name.clone())
+            platform.json.put(mut doc, "state", status.state.key(row.state))
+            platform.json.put_num(mut doc, "uptime_basis_points", row.uptime_bps)
+            return platform.json.text(200u16, platform.json.finish(doc)).with_added_header("Cache-Control", "no-store")
+        }
+    }
+    platform.json.error(404u16, "no service is called ${slug}")
+}
+
+/// `/report.pdf`: the board as a document, written by the same process that serves it.
+pub fn report() -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let rows: Vec<Standing> = standings() catch {
+        _ => return status.web.page.fault("The store could not be read."),
+    }
+    let recent: Vec<status.store.IncidentRow> = status.store.incidents_recent(6i64) catch { _ => [] }
+    let canvas: platform.pdf.Canvas = platform.pdf.canvas()
+    status.web.report.draw(canvas, rows, recent)
+}
+
+/// The board's chart in the editor: incidents opened per month, the last six.
+pub fn incident_chart() -> http.Response needs { sql.Db, std.sys.Clock } {
+    let bars: Vec<platform.chart.Bar> = status.web.report.incident_bars()
+    let markup: str = platform.chart.svg(bars, "Incidents opened per month", 720u32, 190u32, "#1f3a5f", "#e6e1d7")
+    platform.web.svg(move markup)
+}
+
+pub fn percentage(bps: i64) -> str {
+    platform.fmt.percent(bps)
+}
+
+/// `All systems operational` or the worse thing that is true.
+pub fn heading(overall: status.state.State) -> str {
+    match overall {
+        .Operational => "All systems operational",
+        .Degraded => "Some systems are degraded",
+        .Down => "A system is down",
+        .Maintenance => "Scheduled maintenance in progress",
+    }
+}
+
+pub fn overall_note(overall: status.state.State, open_count: u64) -> str {
+    if open_count > 0u64 {
+        return "${open_count} incident${if open_count == 1u64 { "" } else { "s" }} open. Details below."
+    }
+    match overall {
+        .Operational => "Nothing is broken, and nobody has written anything down as broken.",
+        .Degraded => "Some requests are slower or failing than they should be.",
+        .Down => "At least one system is not answering.",
+        .Maintenance => "Work is under way on purpose; the page will say when it is done.",
+    }
+}
+
+/// A strip of the last 30 days, one cell per recorded day and nothing for the days that were fine.
+pub fn strip(mut b: http.HtmlBuf, days: Vec<(str, status.state.State)>) {
+    b.raw("<div class=\"strip\">")
+    for (day, state) in days {
+        b.raw("<span")
+        let _ = b.attr("class", "cell ${status.state.tone(state)}")
+        let _ = b.attr("title", "${day}: ${status.state.label(state)}")
+        b.raw("></span>")
+    }
+    b.raw("</div>")
+}
+
+fn incident_block(mut b: http.HtmlBuf, incident: status.store.IncidentRow, open: bool) {
+    b.raw("<article class=\"incident\"><div class=\"when small muted\">")
+    b.text(platform.fmt.pretty_stamp(incident.opened_at.clone()))
+    if open {
+        b.raw(" · open")
+    } else if incident.resolved_at.len() > 0u64 {
+        b.raw(" · resolved ")
+        b.text(platform.fmt.pretty_stamp(incident.resolved_at.clone()))
+    }
+    b.raw("</div><h3>")
+    b.text(incident.title.clone())
+    b.raw("</h3>")
+    if incident.body.len() > 0u64 {
+        b.raw("<p>")
+        b.text(incident.body.clone())
+        b.raw("</p>")
+    }
+    b.raw("</article>")
+}

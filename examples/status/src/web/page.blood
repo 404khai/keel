@@ -1,0 +1,70 @@
+/// The page chrome: the public board's header and footer, and the shell behind the editor.
+namespace status.web.page
+
+pub fn public_open(mut b: http.HtmlBuf, title: str) {
+    platform.view.start(mut b, "${title} — ${status.brand.NAME}", status.brand.STYLESHEET, status.brand.FAVICON)
+    platform.view.body_open(mut b)
+    b.raw("<header class=\"top\"><a class=\"brand\" href=\"/\">")
+    b.text(status.brand.NAME)
+    b.raw("</a><nav><a href=\"/history\">History</a><a href=\"/api/status\">API</a>")
+    b.raw("<a class=\"btn small\" href=\"/admin\">Editor</a></nav></header>")
+}
+
+pub fn public_close(mut b: http.HtmlBuf) {
+    b.raw("<footer class=\"foot\"><span>")
+    b.text("${status.brand.NAME} ${status.brand.VERSION} — one binary, no runtime.")
+    b.raw("</span><span><a href=\"/api/status\">/api/status</a></span></footer>")
+    platform.view.end(mut b)
+}
+
+pub fn shell_open(mut b: http.HtmlBuf, title: str, active: str, session: platform.session.Session) {
+    platform.view.start(mut b, "${title} — ${status.brand.NAME}", status.brand.STYLESHEET, status.brand.FAVICON)
+    platform.view.body_open(mut b)
+    b.raw("<div class=\"shell\"><aside class=\"rail\"><a class=\"brand\" href=\"/admin\">")
+    b.text(status.brand.NAME)
+    b.raw("</a><div class=\"nav\">")
+    rail_link(mut b, "/admin", "Editor", "editor", active)
+    rail_link(mut b, "/admin/chart.svg", "Chart", "chart", active)
+    rail_link(mut b, "/admin/report.pdf", "Report (PDF)", "report", active)
+    b.raw("<span class=\"group\">Public</span>")
+    b.raw("<a href=\"/\" target=\"_blank\">Status page</a>")
+    b.raw("<a href=\"/api/status\" target=\"_blank\">JSON API</a>")
+    b.raw("</div><div class=\"foot\">")
+    b.text("Signed in as ")
+    b.text(session.email)
+    b.raw("<br><form method=\"post\" action=\"/admin/logout\" style=\"margin-top:8px\">")
+    b.raw("<button class=\"btn ghost small\" type=\"submit\">Sign out</button></form></div></aside>")
+    b.raw("<main class=\"main\">")
+}
+
+pub fn shell_close(mut b: http.HtmlBuf, session: platform.session.Session) {
+    b.raw("</main></div>")
+    b.raw("<footer class=\"foot\"><span>")
+    b.text("${status.brand.NAME} ${status.brand.VERSION} — one binary, no runtime.")
+    b.raw("</span><span>Signed in as ")
+    b.text(session.email)
+    b.raw("</span></footer>")
+    platform.view.end(mut b)
+}
+
+fn rail_link(mut b: http.HtmlBuf, href: str, text: str, key: str, active: str) {
+    b.raw("<a")
+    let _ = b.attr("href", href)
+    if key == active { let _ = b.attr("class", "on") }
+    b.raw(">")
+    b.text(text)
+    b.raw("</a>")
+}
+
+/// The page a broken store gets.
+pub fn fault(message: str) -> http.Response {
+    platform.view.problem(500u16, "The board could not be read.", message, "/", "Back to the status page", "Nothing was written.")
+}
+
+pub fn failure(message: str) -> http.Response {
+    platform.view.problem(400u16, "That did not work.", message, "/admin", "Back to the editor", "Nothing was written.")
+}
+
+pub fn not_found() -> http.Response {
+    platform.view.problem(404u16, "Not found.", "There is nothing at this address.", "/", "Back to the status page", "404")
+}

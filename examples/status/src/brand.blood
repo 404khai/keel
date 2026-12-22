@@ -1,0 +1,24 @@
+/// The product's identity and the names it answers to. Renaming it is a change to this file only.
+namespace status.brand
+
+pub const NAME: str = "Signal"
+pub const TAGLINE: str = "A status page and its editor, in one binary."
+pub const PITCH: str = "A public status page for a small team: services, their state, incidents and a JSON API — with an editor behind one password, shipped as a single binary."
+pub const VERSION: str = "0.1.0"
+
+pub const STORE: str = "./signal.db"
+pub const COOKIE: str = "signal_session"
+pub const INSECURE_COOKIES_ENV: str = "SIGNAL_INSECURE_COOKIES"
+pub const ADMIN_EMAIL_ENV: str = "SIGNAL_ADMIN_EMAIL"
+pub const ADMIN_PASSWORD_ENV: str = "SIGNAL_ADMIN_PASSWORD"
+
+pub const STYLESHEET: str = "/assets/signal.css"
+pub const FAVICON: str = "/favicon.svg"
+pub const METRICS_PREFIX: str = "signal"
+
+/// The services this page watches out of the box, so a fresh install has something to show.
+pub const SEED_SERVICES: [str; 4] = ["api", "site", "jobs", "postgres"]
+
+pub fn session_options() -> platform.session.Options {
+    platform.session.Options { cookie: COOKIE, insecure_env: INSECURE_COOKIES_ENV }
+}

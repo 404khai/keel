@@ -1,0 +1,148 @@
+/// The one `http.App` for the status board: a public page, a JSON API, a PDF report and the
+/// editor behind it.
+namespace status.web.app
+
+const EDITOR_FIRST: u32 = 20u32
+
+pub layer App(move started_ns: u64): http.App needs {
+    sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio,
+} {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_endpoint(http.get_route("/"), 1u32)?
+        b.add_endpoint(http.get_route("/history"), 2u32)?
+        b.add_endpoint(http.get_route("/api/status"), 3u32)?
+        b.add_endpoint(http.get_route("/api/services/{slug}"), 4u32)?
+        b.add_endpoint(http.get_route("/report.pdf"), 5u32)?
+        b.add_endpoint(http.get_route("/healthz"), 6u32)?
+        b.add_endpoint(http.get_route("/metrics"), 7u32)?
+        b.add_endpoint(http.get_route("/assets/signal.css"), 8u32)?
+        b.add_endpoint(http.get_route("/favicon.svg"), 9u32)?
+        b.add_endpoint(http.get_route("/robots.txt"), 10u32)?
+
+        b.add_endpoint(http.get_route("/login"), 20u32)?
+        b.add_endpoint(http.post_route("/login"), 21u32)?
+        b.add_endpoint(http.post_route("/admin/logout"), 22u32)?
+        b.add_endpoint(http.get_route("/admin"), 23u32)?
+        b.add_endpoint(http.post_route("/admin/services"), 24u32)?
+        b.add_endpoint(http.post_route("/admin/services/{id}/state"), 25u32)?
+        b.add_endpoint(http.post_route("/admin/services/{id}/delete"), 26u32)?
+        b.add_endpoint(http.post_route("/admin/incidents"), 27u32)?
+        b.add_endpoint(http.post_route("/admin/incidents/{id}/resolve"), 28u32)?
+        b.add_endpoint(http.get_route("/admin/chart.svg"), 29u32)?
+        b.add_endpoint(http.get_route("/admin/report.pdf"), 30u32)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let started: u64 = std.sys.Clock.now()
+        let method: http.Method = req.method()
+        let path: str = std.bytes.to_str(req.path()) ?? ""
+        let request_id: str = platform.log.request_id() ?? ""
+        let response: http.Response = dispatch(mut req, started_ns)
+        platform.log.finish(request_id, method, path, move response, started)
+    }
+}
+
+fn dispatch(mut req: http.Request, started_ns: u64) -> http.Response needs {
+    sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env,
+} {
+    {
+        if http.unmatched_response(req) is .Some(res) { return res }
+        let id: u32 = req.route_id()
+        if id < EDITOR_FIRST { return open(id, req, started_ns) }
+        match id {
+            20u32 => status.web.editor.login_page("", ""),
+            21u32 => status.web.editor.do_login(req),
+            _ => editor(id, req),
+        }
+    }
+}
+
+fn open(id: u32, req: http.Request, started_ns: u64) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    match id {
+        1u32 => status.web.public.board(),
+        2u32 => status.web.public.history(),
+        3u32 => status.web.public.api(),
+        4u32 => status.web.public.api_service(platform.web.param(req, 0u64)),
+        5u32 => status.web.public.report(),
+        6u32 => platform.metrics.health(health_checks()),
+        7u32 => platform.web.text(200u16, platform.metrics.text(metric_samples(started_ns))),
+        8u32 => platform.web.css(status.web.assets.CSS.clone()),
+        9u32 => platform.web.icon(status.web.assets.FAVICON.clone()),
+        10u32 => platform.web.text(200u16, "User-agent: *\nDisallow: /admin\nDisallow: /api\n"),
+        _ => status.web.page.not_found(),
+    }
+}
+
+fn editor(id: u32, req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    let session: platform.session.Session = match platform.session.session_of(req, status.brand.session_options()) {
+        .Some(v) => v,
+        .None => return platform.web.redirect("/login"),
+    }
+    if id == 22u32 { return status.web.editor.do_logout(req) }
+    if req.method() is .Post && !platform.session.csrf_from(platform.web.form_pairs(req), session) {
+        return status.web.page.failure("That form was missing its token. Reload the page and try again.")
+    }
+    let flash: str = if platform.web.query_flag(req, "saved") { "Saved." } else { "" }
+    match id {
+        23u32 => status.web.editor.dashboard(session, flash, ""),
+        24u32 => status.web.editor.service_create(req, session),
+        29u32 => status.web.public.incident_chart(),
+        30u32 => status.web.public.report(),
+        25u32 => match platform.web.param_id(req, 0u64) {
+            .Some(service_id) => status.web.editor.service_set_state(req, session, service_id),
+            .None => status.web.page.not_found(),
+        },
+        26u32 => match platform.web.param_id(req, 0u64) {
+            .Some(service_id) => status.web.editor.service_delete(req, session, service_id),
+            .None => status.web.page.not_found(),
+        },
+        27u32 => status.web.editor.incident_create(req, session),
+        28u32 => match platform.web.param_id(req, 0u64) {
+            .Some(incident_id) => status.web.editor.incident_resolve(req, session, incident_id),
+            .None => status.web.page.not_found(),
+        },
+        _ => status.web.page.not_found(),
+    }
+}
+
+/// What `/healthz` proves: the store answers, and so does a query over the board's own table.
+fn health_checks() -> Vec<(str, bool)> needs { sql.Db } {
+    let known: i64 = status.store.service_count() catch { _ => -1i64 }
+    [("store", known >= 0i64)]
+}
+
+/// What `/metrics` publishes: uptime, the build, and how the services stand right now.
+fn metric_samples(started_ns: u64) -> Vec<platform.metrics.Sample> needs { sql.Db, std.sys.Clock } {
+    let out: Vec<platform.metrics.Sample> = Vec.with_capacity(8u64)
+    out.push(platform.metrics.uptime(status.brand.METRICS_PREFIX, started_ns))
+    out.push(platform.metrics.build_info(status.brand.METRICS_PREFIX, status.brand.NAME, status.brand.VERSION))
+    let rows: Vec<status.store.ServiceRow> = status.store.services_all() catch { _ => [] }
+    let states: Vec<status.state.State> = Vec.with_capacity(rows.len())
+    for row in rows {
+        let state: status.state.State = status.state.of(row.state.clone())
+        states.push(state.clone())
+        out.push(platform.metrics.Sample {
+            name: "${status.brand.METRICS_PREFIX}_service_up",
+            help: "1 when the service is operational or in maintenance, 0 when it is degraded or down.",
+            kind: .Gauge,
+            labels: [("service", row.slug.clone()), ("state", status.state.key(state))],
+            value: if status.state.severity(state) <= 1i64 { 1i64 } else { 0i64 },
+        })
+    }
+    let overall: status.state.State = status.state.overall(states.clone())
+    out.push(platform.metrics.Sample {
+        name: "${status.brand.METRICS_PREFIX}_status",
+        help: "The worst state on the board: 0 operational, 1 maintenance, 2 degraded, 3 down.",
+        kind: .Gauge,
+        labels: [],
+        value: status.state.severity(overall),
+    })
+    out.push(platform.metrics.Sample {
+        name: "${status.brand.METRICS_PREFIX}_incidents_open",
+        help: "Incidents that are still open.",
+        kind: .Gauge,
+        labels: [],
+        value: status.store.incident_open_count() ?? 0i64,
+    })
+    out
+}
