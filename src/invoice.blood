@@ -1,0 +1,78 @@
+/// Invoice arithmetic and status: the one place line totals, tax and overdue are decided.
+namespace keel.invoice
+
+@derive(Eq, Copy)
+pub enum Status {
+    Draft,
+    Sent,
+    Paid,
+    Void,
+}
+
+pub fn status_of(text: str) -> Status {
+    if text == "sent" { .Sent } else if text == "paid" { .Paid } else if text == "void" { .Void } else { .Draft }
+}
+
+pub fn status_text(s: Status) -> str {
+    match s {
+        .Draft => "draft",
+        .Sent => "sent",
+        .Paid => "paid",
+        .Void => "void",
+    }
+}
+
+pub fn status_label(s: Status) -> str {
+    match s {
+        .Draft => "Draft",
+        .Sent => "Sent",
+        .Paid => "Paid",
+        .Void => "Void",
+    }
+}
+
+/// The CSS class for a status pill; an unpaid invoice past its due date reads as overdue.
+pub fn status_pill(s: Status, overdue: bool) -> str {
+    if overdue { return "pill overdue" }
+    match s {
+        .Draft => "pill draft",
+        .Sent => "pill sent",
+        .Paid => "pill paid",
+        .Void => "pill void",
+    }
+}
+
+/// Whether `status` still owes money and `due_on` (`YYYY-MM-DD`) has passed `today`.
+pub fn is_overdue(s: Status, due_on: str, today: str) -> bool {
+    s is .Sent && due_on.len() == 10u64 && due_on < today
+}
+
+/// One invoice row as a person types it.
+pub struct Line {
+    pub description: str,
+    pub qty_milli: i64,
+    pub unit_cents: i64,
+}
+
+/// `line`'s amount in cents, rounded to the nearest cent.
+pub fn line_total(line: Line) -> i64 {
+    let product: i64 = line.qty_milli * line.unit_cents
+    if product < 0 { -(((-product) + 500) / 1000) } else { (product + 500) / 1000 }
+}
+
+pub struct Totals {
+    pub subtotal: i64,
+    pub tax: i64,
+    pub total: i64,
+}
+
+/// Subtotal, tax in basis points, and the total, each rounded to the nearest cent.
+pub fn totals(lines: Vec<Line>, tax_bps: i64) -> Totals {
+    let subtotal: i64 = 0
+    for line in lines {
+        subtotal += line_total(line)
+    }
+    let product: i64 = subtotal * tax_bps
+    let tax: i64 = if product < 0 { -(((-product) + 5000) / 10000) } else { (product + 5000) / 10000 }
+    Totals { subtotal, tax, total: subtotal + tax }
+}

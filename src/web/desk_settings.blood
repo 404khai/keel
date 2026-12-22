@@ -1,0 +1,47 @@
+/// Studio details: the name, address, contact address and payment terms on every document.
+namespace keel.web.desk_settings
+
+pub fn page(session: keel.web.auth.Session, problem: str, saved: bool) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
+    let values: Vec<(str, str)> = keel.web.settings.values()
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(3072u64)
+    keel.web.ui.shell_open(mut b, "Studio", "settings", session)
+    keel.web.ui.page_head(mut b, "Studio", "What appears at the head of every invoice.")
+    keel.web.ui.page_head_end(mut b)
+    keel.web.page.notice(mut b, problem, false)
+    if saved && problem.len() == 0u64 {
+        keel.web.page.notice(mut b, "Saved.", true)
+    }
+    b.raw("<form method=\"post\" action=\"/admin/settings\" class=\"card\">")
+    keel.web.ui.csrf_field(mut b, session.csrf)
+    keel.web.ui.text_field(mut b, "studio_name", "Studio name", value_of(values.clone(), 0u64), "Keel Studio")
+    keel.web.ui.area_field(mut b, "studio_address", "Address", value_of(values.clone(), 1u64), 3u64)
+    keel.web.ui.text_field(mut b, "studio_email", "Contact email", value_of(values.clone(), 2u64), "hello@example.com")
+    keel.web.ui.area_field(mut b, "payment_terms", "Payment terms", value_of(values.clone(), 3u64), 3u64)
+    b.raw("<button class=\"btn primary\" type=\"submit\">Save</button>")
+    b.raw("</form>")
+    keel.web.ui.shell_close(mut b, session)
+    http.Response.html(200u16, b.finish())
+}
+
+fn value_of(values: Vec<(str, str)>, index: u64) -> str {
+    if index >= values.len() { return "" }
+    values[index].1.clone()
+}
+
+pub fn save(req: http.Request, session: keel.web.auth.Session) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
+    if !keel.web.app.csrf_ok(req, session) {
+        return keel.web.ui.failure("That form was missing its token. Reload the page and try again.")
+    }
+    let pairs: Vec<(str, str)> = keel.web.ui.form_pairs(req)
+    let name: str = (http.Form.get_cloned(pairs, "studio_name") ?? "").trim()
+    let address: str = (http.Form.get_cloned(pairs, "studio_address") ?? "").trim()
+    let email: str = (http.Form.get_cloned(pairs, "studio_email") ?? "").trim()
+    let terms: str = (http.Form.get_cloned(pairs, "payment_terms") ?? "").trim()
+    if name.len() == 0u64 {
+        return page(session, "A studio needs a name.", false)
+    }
+    keel.web.settings.save(name, address, email, terms) catch {
+        _ => return keel.web.ui.failure("The store refused that change."),
+    }
+    keel.web.page.redirect("/admin/settings?saved=1")
+}

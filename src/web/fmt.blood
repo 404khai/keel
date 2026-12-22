@@ -28,7 +28,7 @@ pub fn money_with(cents: i64, currency: str) -> str {
     "${currency} ${money(cents)}"
 }
 
-/// A quantity stored in thousandths as `2`, `1.5` or `0.375`.
+/// A quantity stored in thousandths as `2`, `1.5`, `1.25` or `0.375` — no trailing zeros.
 pub fn qty(milli: i64) -> str {
     let negative: bool = milli < 0
     let abs: i64 = if negative { -milli } else { milli }
@@ -38,14 +38,27 @@ pub fn qty(milli: i64) -> str {
     if negative { out.push("-") }
     out.push_i64(whole)
     if frac == 0 { return out }
+    let digits: str = ""
+    if frac < 100 { digits.push("0") }
+    if frac < 10 { digits.push("0") }
+    digits.push_i64(frac)
+    let trimmed: str = ""
+    for i in 0..digits.len() {
+        let c: u8 = digits.byte(i)
+        let _ = c
+        trimmed.push_byte(c)
+    }
+    while trimmed.len() > 0u64 && trimmed.byte(trimmed.len() - 1u64) == '0' {
+        let keep: u64 = trimmed.len() - 1u64
+        let head: str = trimmed[0u64..keep].clone()
+        trimmed = head
+    }
     out.push(".")
-    if frac < 10 { out.push("0") }
-    if frac < 100 { out.push("0") }
-    out.push_i64(frac)
+    out.push(trimmed)
     out
 }
 
-/// A decimal number split at the point, plus whether it carried a leading `-`.
+/// A decimal split at its point, with the sign it carried.
 priv struct Decimal {
     whole: i64,
     frac: i64,

@@ -1,0 +1,252 @@
+/// One invoice, rendered twice: as HTML for the browser and as a PDF for the client's files.
+///
+/// Both renderers read the same rows, so the page a client prints and the document they download
+/// cannot disagree about a number.
+namespace keel.web.document
+
+pub struct Studio {
+    pub name: str,
+    pub address: str,
+    pub email: str,
+    pub terms: str,
+}
+
+const CURRENCY_NAMES: str = "USD EUR GBP NGN CAD AUD"
+
+/// The studio's own details, from the desk settings, falling back to the compiled defaults.
+pub fn studio() -> Studio needs { sql.Db } {
+    Studio {
+        name: keel.web.settings.text("studio_name", keel.brand.STUDIO_NAME),
+        address: keel.web.settings.text("studio_address", keel.brand.STUDIO_ADDRESS),
+        email: keel.web.settings.text("studio_email", keel.brand.STUDIO_EMAIL),
+        terms: keel.web.settings.text("payment_terms", keel.brand.PAYMENT_TERMS),
+    }
+}
+
+pub fn totals_of(lines: Vec<keel.store.LineRow>, tax_bps: i64) -> keel.invoice.Totals {
+    let model: Vec<keel.invoice.Line> = Vec.with_capacity(lines.len())
+    for line in lines {
+        model.push(keel.invoice.Line { description: line.description.clone(), qty_milli: line.qty_milli, unit_cents: line.unit_cents })
+    }
+    keel.invoice.totals(model, tax_bps)
+}
+
+/// The invoice as HTML: the same markup the desk shows and the client's share link serves.
+pub fn html(inv: keel.store.InvoiceRow, client: keel.store.ClientRow, lines: Vec<keel.store.LineRow>, today: str, admin: bool) -> http.SafeHtml needs { sql.Db } {
+    let who: Studio = studio()
+    let totals: keel.invoice.Totals = totals_of(clone_lines(lines), inv.tax_bps)
+    let status: keel.invoice.Status = keel.invoice.status_of(inv.status)
+    let overdue: bool = keel.invoice.is_overdue(status, inv.due_on.clone(), today)
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(4096u64 + lines.len() * 180u64)
+    b.raw("<article class=\"doc\"><header class=\"doc-head\"><div><div class=\"wordmark\">")
+    b.text(who.name)
+    b.raw("</div><div class=\"small muted\" style=\"margin-top:6px;white-space:pre-line\">")
+    b.text(who.address)
+    b.raw("</div></div><div class=\"doc-title\"><div class=\"label\">Invoice</div><div class=\"number\">")
+    b.text(inv.number)
+    b.raw("</div><div style=\"margin-top:8px\"><span")
+    let _ = b.attr("class", keel.invoice.status_pill(status, overdue))
+    b.raw(">")
+    b.text(if overdue { "Overdue" } else { keel.invoice.status_label(status) })
+    b.raw("</span></div></div></header>")
+    b.raw("<div class=\"doc-meta\"><div><div class=\"k\">Billed to</div><div style=\"font-weight:600\">")
+    b.text(client.name)
+    b.raw("</div>")
+    if client.company.len() > 0u64 {
+        b.raw("<div class=\"small\">")
+        b.text(client.company)
+        b.raw("</div>")
+    }
+    if client.email.len() > 0u64 {
+        b.raw("<div class=\"small muted\">")
+        b.text(client.email)
+        b.raw("</div>")
+    }
+    if client.address.len() > 0u64 {
+        b.raw("<div class=\"small muted\" style=\"white-space:pre-line\">")
+        b.text(client.address)
+        b.raw("</div>")
+    }
+    b.raw("</div><div class=\"right\"><div class=\"k\">Issued</div><div>")
+    b.text(keel.web.fmt.pretty_iso(inv.issued_on.clone()))
+    b.raw("</div><div class=\"k\" style=\"margin-top:10px\">Due</div><div>")
+    b.text(keel.web.fmt.pretty_iso(inv.due_on.clone()))
+    b.raw("</div></div></div>")
+    b.raw("<table><thead><tr><th>Description</th><th class=\"money\">Qty</th><th class=\"money\">Unit</th><th class=\"money\">Amount</th></tr></thead><tbody>")
+    for line in lines {
+        b.raw("<tr><td>")
+        b.text(line.description)
+        b.raw("</td><td class=\"money tabular\">")
+        b.text(keel.web.fmt.qty(line.qty_milli))
+        b.raw("</td><td class=\"money tabular\">")
+        b.text(keel.web.fmt.money(line.unit_cents))
+        b.raw("</td><td class=\"money tabular\">")
+        b.text(keel.web.fmt.money(keel.invoice.line_total(keel.invoice.Line { description: "", qty_milli: line.qty_milli, unit_cents: line.unit_cents })))
+        b.raw("</td></tr>")
+    }
+    b.raw("</tbody></table>")
+    b.raw("<div class=\"doc-total\"><table><tbody><tr><td>Subtotal</td><td class=\"money tabular\">")
+    b.text(keel.web.fmt.money_with(totals.subtotal, inv.currency.clone()))
+    b.raw("</td></tr>")
+    if totals.tax != 0i64 {
+        b.raw("<tr><td>Tax (")
+        b.text(keel.web.fmt.percent(inv.tax_bps))
+        b.raw(")</td><td class=\"money tabular\">")
+        b.text(keel.web.fmt.money_with(totals.tax, inv.currency.clone()))
+        b.raw("</td></tr>")
+    }
+    b.raw("<tr class=\"grand\"><td>Total</td><td class=\"money tabular\">")
+    b.text(keel.web.fmt.money_with(totals.total, inv.currency.clone()))
+    b.raw("</td></tr>")
+    if status is .Paid && inv.paid_on.len() >= 10u64 {
+        b.raw("<tr><td class=\"muted small\">Paid</td><td class=\"money muted small\">")
+        b.text(keel.web.fmt.pretty_iso(inv.paid_on.clone()))
+        b.raw("</td></tr>")
+    }
+    b.raw("</tbody></table></div>")
+    if inv.notes.len() > 0u64 {
+        b.raw("<div class=\"doc-note\">")
+        b.text(inv.notes)
+        b.raw("</div>")
+    }
+    b.raw("<div class=\"doc-note\">")
+    b.text(who.terms)
+    b.raw("</div>")
+    if admin {
+        b.raw("<div class=\"doc-note tiny no-print\" style=\"margin-top:22px\">Client link: <span class=\"mono\">")
+        b.text("/invoice/${inv.share_token}")
+        b.raw("</span></div>")
+    }
+    b.raw("</article>")
+    b.finish()
+}
+
+/// `s` split at its newlines, with empty trailing lines dropped.
+fn split_lines(s: str) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(4u64)
+    for piece in std.text.split(s, "\n") {
+        if piece.len() > 0u64 { out.push(piece.clone()) }
+    }
+    out
+}
+
+fn clone_lines(lines: Vec<keel.store.LineRow>) -> Vec<keel.store.LineRow> {
+    let out: Vec<keel.store.LineRow> = Vec.with_capacity(lines.len())
+    for line in lines {
+        out.push(keel.store.LineRow {
+            id: line.id,
+            invoice_id: line.invoice_id,
+            position: line.position,
+            description: line.description.clone(),
+            qty_milli: line.qty_milli,
+            unit_cents: line.unit_cents,
+        })
+    }
+    out
+}
+
+/// The invoice as a one-page A4 PDF.
+pub fn pdf(inv: keel.store.InvoiceRow, client: keel.store.ClientRow, lines: Vec<keel.store.LineRow>) -> Vec<u8> needs { sql.Db } {
+    let who: Studio = studio()
+    let totals: keel.invoice.Totals = totals_of(lines, inv.tax_bps)
+    let status: keel.invoice.Status = keel.invoice.status_of(inv.status)
+    let c: keel.pdfout.Canvas = keel.pdfout.canvas()
+    let margin: f64 = 56.0
+    let right: f64 = keel.pdfout.PAGE_WIDTH - margin
+    let ink_r: u8 = 0x14u8
+    let ink_g: u8 = 0x16u8
+    let ink_b: u8 = 0x1au8
+    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
+    keel.pdfout.text(mut c, margin, 760.0, 24.0, false, who.name.clone())
+    keel.pdfout.shade_fill(mut c, 0x6fu8)
+    let line_y: f64 = 736.0
+    for row in split_lines(who.address) {
+        keel.pdfout.text(mut c, margin, line_y, 10.0, false, row)
+        line_y -= 13.0
+    }
+    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
+    keel.pdfout.text_right(mut c, right, 776.0, 9.0, false, "INVOICE")
+    keel.pdfout.text_right(mut c, right, 756.0, 16.0, true, inv.number.clone())
+    keel.pdfout.shade_fill(mut c, 0x14u8)
+    keel.pdfout.rule(mut c, margin, 712.0, right, 712.0, 1.5)
+    keel.pdfout.shade_fill(mut c, 0x6fu8)
+    keel.pdfout.text(mut c, margin, 690.0, 9.0, false, "BILLED TO")
+    keel.pdfout.text(mut c, right - 150.0, 690.0, 9.0, false, "ISSUED")
+    keel.pdfout.text(mut c, right - 150.0, 674.0, 9.0, false, "DUE")
+    keel.pdfout.text(mut c, right - 150.0, 658.0, 9.0, false, "STATUS")
+    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
+    keel.pdfout.text(mut c, margin, 672.0, 12.0, true, client.name.clone())
+    let client_y: f64 = 656.0
+    if client.company.len() > 0u64 {
+        keel.pdfout.text(mut c, margin, client_y, 10.0, false, client.company.clone())
+        client_y -= 13.0
+    }
+    if client.email.len() > 0u64 {
+        keel.pdfout.text(mut c, margin, client_y, 10.0, false, client.email.clone())
+        client_y -= 13.0
+    }
+    for row in split_lines(client.address) {
+        keel.pdfout.text(mut c, margin, client_y, 10.0, false, row)
+        client_y -= 13.0
+    }
+    keel.pdfout.text_right(mut c, right, 690.0, 10.5, false, keel.web.fmt.pretty_iso(inv.issued_on.clone()))
+    keel.pdfout.text_right(mut c, right, 674.0, 10.5, false, keel.web.fmt.pretty_iso(inv.due_on.clone()))
+    keel.pdfout.text_right(mut c, right, 658.0, 10.5, true, keel.invoice.status_label(status))
+    let table_top: f64 = client_y - 24.0
+    keel.pdfout.shade_fill(mut c, 0xf2u8)
+    keel.pdfout.box(mut c, margin, table_top - 6.0, right - margin, 22.0)
+    keel.pdfout.shade_fill(mut c, 0x6fu8)
+    keel.pdfout.text(mut c, margin + 8.0, table_top, 9.0, false, "DESCRIPTION")
+    keel.pdfout.text_right(mut c, right - 8.0, table_top, 9.0, false, "AMOUNT")
+    keel.pdfout.text_right(mut c, right - 130.0, table_top, 9.0, false, "UNIT")
+    keel.pdfout.text_right(mut c, right - 210.0, table_top, 9.0, false, "QTY")
+    let row_y: f64 = table_top - 24.0
+    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
+    for line in lines {
+        keel.pdfout.text(mut c, margin + 8.0, row_y, 10.5, false, line.description.clone())
+        keel.pdfout.text_right(mut c, right - 210.0, row_y, 10.5, false, keel.web.fmt.qty(line.qty_milli))
+        keel.pdfout.text_right(mut c, right - 130.0, row_y, 10.5, false, keel.web.fmt.money(line.unit_cents))
+        keel.pdfout.text_right(mut c, right - 8.0, row_y, 10.5, false, keel.web.fmt.money(keel.invoice.line_total(keel.invoice.Line { description: "", qty_milli: line.qty_milli, unit_cents: line.unit_cents })))
+        row_y -= 20.0
+        keel.pdfout.shade_fill(mut c, 0xe6u8)
+        keel.pdfout.rule(mut c, margin, row_y + 8.0, right, row_y + 8.0, 0.6)
+        keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
+    }
+    let total_y: f64 = row_y - 14.0
+    keel.pdfout.shade_fill(mut c, 0x6fu8)
+    keel.pdfout.text_right(mut c, right - 90.0, total_y, 10.0, false, "Subtotal")
+    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
+    keel.pdfout.text_right(mut c, right, total_y, 10.0, false, keel.web.fmt.money_with(totals.subtotal, inv.currency.clone()))
+    total_y -= 18.0
+    if totals.tax != 0i64 {
+        keel.pdfout.shade_fill(mut c, 0x6fu8)
+        keel.pdfout.text_right(mut c, right - 90.0, total_y, 10.0, false, "Tax ${keel.web.fmt.percent(inv.tax_bps)}")
+        keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
+        keel.pdfout.text_right(mut c, right, total_y, 10.0, false, keel.web.fmt.money_with(totals.tax, inv.currency.clone()))
+        total_y -= 18.0
+    }
+    keel.pdfout.shade_fill(mut c, 0xe6u8)
+    keel.pdfout.rule(mut c, right - 200.0, total_y + 16.0, right, total_y + 16.0, 0.8)
+    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
+    keel.pdfout.text_right(mut c, right - 90.0, total_y, 12.0, true, "Total")
+    keel.pdfout.fill_color(mut c, ink_r, ink_g, ink_b)
+    keel.pdfout.text_right(mut c, right, total_y, 12.0, true, keel.web.fmt.money_with(totals.total, inv.currency.clone()))
+    let note_y: f64 = total_y - 46.0
+    if inv.notes.len() > 0u64 {
+        keel.pdfout.shade_fill(mut c, 0x6fu8)
+        for row in split_lines(inv.notes) {
+            keel.pdfout.text(mut c, margin, note_y, 9.5, false, row)
+            note_y -= 13.0
+        }
+    }
+    keel.pdfout.shade_fill(mut c, 0x6fu8)
+    for row in split_lines(who.terms) {
+        keel.pdfout.text(mut c, margin, note_y, 9.5, false, row)
+        note_y -= 13.0
+    }
+    keel.pdfout.shade_fill(mut c, 0xe6u8)
+    keel.pdfout.rule(mut c, margin, 64.0, right, 64.0, 0.6)
+    keel.pdfout.shade_fill(mut c, 0x9au8)
+    keel.pdfout.text(mut c, margin, 48.0, 8.5, false, "${who.name} · ${who.email} · ${inv.number}")
+    keel.pdfout.document(c)
+}

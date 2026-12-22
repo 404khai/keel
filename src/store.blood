@@ -1,0 +1,258 @@
+/// Every query Keel runs, in one place: clients, invoices and their lines, leads, and the counts
+/// the dashboard reads.
+namespace keel.store
+
+@derive(sql.Row)
+pub struct ClientRow {
+    pub id: i64,
+    pub name: str,
+    pub company: str,
+    pub email: str,
+    pub address: str,
+    pub notes: str,
+    pub created_at: str,
+}
+
+@derive(sql.Row)
+pub struct InvoiceRow {
+    pub id: i64,
+    pub number: str,
+    pub client_id: i64,
+    pub status: str,
+    pub issued_on: str,
+    pub due_on: str,
+    pub currency: str,
+    pub tax_bps: i64,
+    pub notes: str,
+    pub share_token: str,
+    pub created_at: str,
+    pub paid_on: str,
+}
+
+@derive(sql.Row)
+pub struct LineRow {
+    pub id: i64,
+    pub invoice_id: i64,
+    pub position: i64,
+    pub description: str,
+    pub qty_milli: i64,
+    pub unit_cents: i64,
+}
+
+/// A row of the invoice list: the invoice, its client's name and its computed subtotal.
+@derive(sql.Row)
+pub struct InvoiceSummary {
+    pub id: i64,
+    pub number: str,
+    pub status: str,
+    pub issued_on: str,
+    pub due_on: str,
+    pub currency: str,
+    pub tax_bps: i64,
+    pub client_name: str,
+    pub subtotal: i64,
+}
+
+@derive(sql.Row)
+pub struct LeadRow {
+    pub id: i64,
+    pub name: str,
+    pub email: str,
+    pub message: str,
+    pub created_at: str,
+    pub user_agent: str,
+}
+
+@derive(sql.Row)
+priv struct NewId {
+    id: i64,
+}
+
+@derive(sql.Row)
+pub struct InvoiceCount {
+    pub status: str,
+    pub n: i64,
+    pub amount: i64,
+}
+
+// ---------- clients ----------
+
+pub fn clients_all() -> Vec<ClientRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, name, company, email, address, notes, created_at FROM clients ORDER BY name COLLATE NOCASE".query_as<ClientRow>()?
+}
+
+pub fn client(id: i64) -> Option<ClientRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, name, company, email, address, notes, created_at FROM clients WHERE id = $id".query_opt<ClientRow>()?
+}
+
+pub fn client_create(name: str, company: str, email: str, address: str, notes: str, now: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    let row: NewId = sql"INSERT INTO clients(name, company, email, address, notes, created_at) VALUES($name, $company, $email, $address, $notes, $now) RETURNING id".returning_one<NewId>()?
+    row.id
+}
+
+pub fn client_update(id: i64, name: str, company: str, email: str, address: str, notes: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE clients SET name = $name, company = $company, email = $email, address = $address, notes = $notes WHERE id = $id".exec()?
+}
+
+pub fn client_delete(id: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"DELETE FROM clients WHERE id = $id AND NOT EXISTS (SELECT 1 FROM invoices WHERE client_id = $id)".exec()?
+}
+
+pub fn client_invoice_count(id: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM invoices WHERE client_id = $id".scalar<i64>()?
+}
+
+// ---------- invoices ----------
+
+/// Every invoice with its client's name, newest first, and the subtotal its lines add up to.
+pub fn invoices_all() -> Vec<InvoiceSummary> needs { sql.Db } fails { sql.Error } {
+    let rows: Vec<InvoiceSummary> = sql"SELECT i.id, i.number, i.status, i.issued_on, i.due_on, i.currency, i.tax_bps, c.name AS client_name, 0 AS subtotal FROM invoices i JOIN clients c ON c.id = i.client_id ORDER BY i.issued_on DESC, i.id DESC".query_as<InvoiceSummary>()?
+    let totals: Vec<LineTotals> = sql"SELECT invoice_id, SUM((qty_milli * unit_cents + 500) / 1000) AS subtotal FROM invoice_lines GROUP BY invoice_id".query_as<LineTotals>()?
+    let out: Vec<InvoiceSummary> = Vec.with_capacity(rows.len())
+    for item in rows {
+        let amount: i64 = subtotal_for(totals.clone(), item.id)
+        out.push(with_subtotal(item, amount))
+    }
+    out
+}
+
+@derive(sql.Row)
+pub struct LineTotals {
+    pub invoice_id: i64,
+    pub subtotal: i64,
+}
+
+fn with_subtotal(row: InvoiceSummary, subtotal: i64) -> InvoiceSummary {
+    InvoiceSummary {
+        id: row.id,
+        number: row.number.clone(),
+        status: row.status.clone(),
+        issued_on: row.issued_on.clone(),
+        due_on: row.due_on.clone(),
+        currency: row.currency.clone(),
+        tax_bps: row.tax_bps,
+        client_name: row.client_name.clone(),
+        subtotal,
+    }
+}
+
+fn subtotal_for(totals: Vec<LineTotals>, invoice_id: i64) -> i64 {
+    for row in totals {
+        if row.invoice_id == invoice_id { return row.subtotal }
+    }
+    0i64
+}
+
+pub fn invoices_for_client(client_id: i64) -> Vec<InvoiceSummary> needs { sql.Db } fails { sql.Error } {
+    let rows: Vec<InvoiceSummary> = sql"SELECT i.id, i.number, i.status, i.issued_on, i.due_on, i.currency, i.tax_bps, c.name AS client_name, 0 AS subtotal FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.client_id = $client_id ORDER BY i.issued_on DESC, i.id DESC".query_as<InvoiceSummary>()?
+    let totals: Vec<LineTotals> = sql"SELECT invoice_id, SUM((qty_milli * unit_cents + 500) / 1000) AS subtotal FROM invoice_lines GROUP BY invoice_id".query_as<LineTotals>()?
+    let out: Vec<InvoiceSummary> = Vec.with_capacity(rows.len())
+    for item in rows {
+        let amount: i64 = subtotal_for(totals.clone(), item.id)
+        out.push(with_subtotal(item, amount))
+    }
+    out
+}
+
+pub fn invoice(id: i64) -> Option<InvoiceRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, number, client_id, status, issued_on, due_on, currency, tax_bps, notes, share_token, created_at, paid_on FROM invoices WHERE id = $id".query_opt<InvoiceRow>()?
+}
+
+pub fn invoice_by_token(token: str) -> Option<InvoiceRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, number, client_id, status, issued_on, due_on, currency, tax_bps, notes, share_token, created_at, paid_on FROM invoices WHERE share_token = $token".query_opt<InvoiceRow>()?
+}
+
+pub fn lines_of(invoice_id: i64) -> Vec<LineRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, invoice_id, position, description, qty_milli, unit_cents FROM invoice_lines WHERE invoice_id = $invoice_id ORDER BY position, id".query_as<LineRow>()?
+}
+
+pub fn invoice_summary(id: i64) -> Option<InvoiceSummary> needs { sql.Db } fails { sql.Error } {
+    let found: Option<InvoiceSummary> = sql"SELECT i.id, i.number, i.status, i.issued_on, i.due_on, i.currency, i.tax_bps, c.name AS client_name, 0 AS subtotal FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = $id".query_opt<InvoiceSummary>()?
+    match found {
+        .Some(row) => {
+            let amount: i64 = sql"SELECT COALESCE(SUM((qty_milli * unit_cents + 500) / 1000), 0) FROM invoice_lines WHERE invoice_id = $id".scalar<i64>()?
+            .Some(with_subtotal(row, amount))
+        },
+        .None => .None,
+    }
+}
+
+/// Writes the invoice and its lines in one transaction and returns the new id.
+pub fn invoice_create(number: str, client_id: i64, status: str, issued_on: str, due_on: str, currency: str, tax_bps: i64, notes: str, token: str, now: str, lines: Vec<keel.invoice.Line>) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        let created: NewId = tx.returning_one<NewId>(sql"INSERT INTO invoices(number, client_id, status, issued_on, due_on, currency, tax_bps, notes, share_token, created_at) VALUES($number, $client_id, $status, $issued_on, $due_on, $currency, $tax_bps, $notes, $token, $now) RETURNING id")?
+        let id: i64 = created.id
+        let position: i64 = 0
+        for line in lines {
+            position += 1
+            let _ = tx.exec(sql"INSERT INTO invoice_lines(invoice_id, position, description, qty_milli, unit_cents) VALUES($id, $position, ${line.description}, ${line.qty_milli}, ${line.unit_cents})")?
+        }
+        id
+    })?
+}
+
+pub fn invoice_set_status(id: i64, status: str, paid_on: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE invoices SET status = $status, paid_on = $paid_on WHERE id = $id".exec()?
+}
+
+pub fn invoice_delete(id: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        let _ = tx.exec(sql"DELETE FROM invoice_lines WHERE invoice_id = $id")?
+        tx.exec(sql"DELETE FROM invoices WHERE id = $id")?
+    })?;
+}
+
+/// The next invoice number: the year, then four digits above the highest already used this year.
+pub fn next_invoice_number(year: str) -> str needs { sql.Db } fails { sql.Error } {
+    let prefix: str = "${year}-"
+    let pattern: str = "${prefix}%"
+    let highest: Option<i64> = sql"SELECT MAX(CAST(substr(number, 6) AS INTEGER)) FROM invoices WHERE number LIKE $pattern".scalar_opt<i64>()?
+    let next: i64 = match highest {
+        .Some(v) => v + 1,
+        .None => 1,
+    }
+    let digits: str = ""
+    digits.push_i64(next)
+    let padded: str = ""
+    let pad: u64 = 4u64 - digits.len()
+    for _ in 0..pad { padded.push("0") }
+    padded.push(digits)
+    "${year}-${padded}"
+}
+
+/// Invoice money by status, for the dashboard and `/metrics`, computed from the list so one
+/// query answers both the counts and the amounts.
+pub fn invoice_counts() -> Vec<InvoiceCount> needs { sql.Db } fails { sql.Error } {
+    let rows: Vec<InvoiceSummary> = invoices_all()?
+    let out: Vec<InvoiceCount> = Vec.with_capacity(4u64)
+    for row in rows {
+        let tax: i64 = if row.subtotal < 0 { -(((-row.subtotal) * row.tax_bps + 5000) / 10000) } else { (row.subtotal * row.tax_bps + 5000) / 10000 }
+        let total: i64 = row.subtotal + tax
+        let found: Option<u64> = find_status(out, row.status.clone())
+        match found {
+            .Some(index) => {
+                out[index].n += 1i64
+                out[index].amount += total
+            },
+            .None => out.push(InvoiceCount { status: row.status.clone(), n: 1i64, amount: total }),
+        }
+    }
+    out
+}
+
+fn find_status(rows: Vec<InvoiceCount>, status: str) -> Option<u64> {
+    for i in 0..rows.len() {
+        if rows[i].status == status { return .Some(i) }
+    }
+    .None
+}
+
+// ---------- leads ----------
+
+pub fn leads_all() -> Vec<LeadRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, name, email, message, created_at, user_agent FROM leads ORDER BY created_at DESC, id DESC".query_as<LeadRow>()?
+}
+
+pub fn lead_count() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM leads".scalar<i64>()?
+}

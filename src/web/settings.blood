@@ -1,0 +1,27 @@
+/// Studio details the desk can edit: the name, address, contact address and payment terms that
+/// appear on every document. Empty or missing keys fall back to the compiled defaults.
+namespace keel.web.settings
+
+pub fn text(key: str, fallback: str) -> str needs { sql.Db } {
+    let found: Option<str> = keel.db.setting(key) catch { _ => return fallback.clone() }
+    match found {
+        .Some(v) => if v.len() > 0u64 { v } else { fallback.clone() },
+        .None => fallback.clone(),
+    }
+}
+
+pub fn values() -> Vec<(str, str)> needs { sql.Db } {
+    [
+        ("studio_name".clone(), text("studio_name", keel.brand.STUDIO_NAME)),
+        ("studio_address".clone(), text("studio_address", keel.brand.STUDIO_ADDRESS)),
+        ("studio_email".clone(), text("studio_email", keel.brand.STUDIO_EMAIL)),
+        ("payment_terms".clone(), text("payment_terms", keel.brand.PAYMENT_TERMS)),
+    ]
+}
+
+pub fn save(name: str, address: str, email: str, terms: str) needs { sql.Db } fails { sql.Error } {
+    keel.db.put_setting("studio_name", name)?
+    keel.db.put_setting("studio_address", address)?
+    keel.db.put_setting("studio_email", email)?
+    keel.db.put_setting("payment_terms", terms)?
+}

@@ -2,35 +2,6 @@
 /// read-only invoice a client opens from their share link.
 namespace keel.web.site
 
-pub layer Site(move started_ns: u64): http.App needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add_endpoint(http.get_route("/"), 0u32)?
-        b.add_endpoint(http.get_route("/contact"), 1u32)?
-        b.add_endpoint(http.post_route("/contact"), 2u32)?
-        b.add_endpoint(http.get_route("/healthz"), 3u32)?
-        b.add_endpoint(http.get_route("/metrics"), 4u32)?
-        b.add_endpoint(http.get_route("/assets/keel.css"), 5u32)?
-        b.add_endpoint(http.get_route("/robots.txt"), 6u32)?
-        b.add_endpoint(http.get_route("/invoice/{token}"), 7u32)?
-    }
-
-    fn handle(mut req: http.Request) -> http.Response {
-        let _ = started_ns
-        if http.unmatched_response(req) is .Some(res) { return res }
-        match req.route_id() {
-            0u32 => landing(),
-            1u32 => contact_page("", "", "", ""),
-            2u32 => submit_contact(req),
-            3u32 => health(),
-            4u32 => metrics(started_ns),
-            5u32 => http.Response.text(200u16, keel.web.assets.CSS.clone()).with_content_type("text/css; charset=utf-8"),
-            6u32 => http.Response.text(200u16, "User-agent: *\nDisallow: /admin\nDisallow: /invoice\n"),
-            7u32 => public_invoice(req),
-            _ => http.Response.text(404u16, "not found"),
-        }
-    }
-}
-
 pub fn landing() -> http.Response {
     let b: http.HtmlBuf = http.HtmlBuf.with_capacity(6144u64)
     keel.web.page.start(mut b, "${keel.brand.NAME} — ${keel.brand.TAGLINE}")
@@ -171,7 +142,56 @@ fn metrics(started_ns: u64) -> http.Response needs { sql.Db, std.sys.Clock } {
     http.Response.text(200u16, out).with_content_type("text/plain; version=0.0.4; charset=utf-8")
 }
 
-fn public_invoice(req: http.Request) -> http.Response needs { sql.Db } {
-    let _ = req
-    http.Response.text(404u16, "not found")
+/// The invoice a client opens from their share link. Drafts stay private; anything else is
+/// readable by whoever holds the token, which is the point of the token.
+pub fn public_invoice(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } {
+    let token: str = match req.param(0u64) {
+        .Some(v) => v,
+        .None => return http.Response.text(404u16, "not found"),
+    }
+    if token.len() != 24u64 { return http.Response.text(404u16, "not found") }
+    let found: Option<keel.store.InvoiceRow> = keel.store.invoice_by_token(token) catch {
+        _ => return http.Response.text(503u16, "store unavailable")
+    }
+    let inv: keel.store.InvoiceRow = match found {
+        .Some(v) => v,
+        .None => return http.Response.text(404u16, "not found"),
+    }
+    if inv.status == "draft" { return http.Response.text(404u16, "not found") }
+    let client: Option<keel.store.ClientRow> = keel.store.client(inv.client_id) catch { _ => .None }
+    let who: keel.store.ClientRow = match client {
+        .Some(v) => v,
+        .None => return http.Response.text(404u16, "not found"),
+    }
+    let lines: Vec<keel.store.LineRow> = keel.store.lines_of(inv.id) catch { _ => [] }
+    let today: str = keel.db.today()
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(2048u64)
+    keel.web.page.start(mut b, "${inv.number} — ${keel.brand.NAME}")
+    keel.web.page.body_open(mut b)
+    keel.web.page.site_nav(mut b)
+    b.raw("<div class=\"doc-actions\"><a class=\"btn ghost small\" href=\"/\">")
+    b.text(keel.brand.NAME)
+    b.raw("</a><div class=\"row\"><a class=\"btn\" href=\"/invoice/${inv.share_token}/pdf\">Download PDF</a>")
+    b.raw("<button class=\"btn primary\" type=\"button\" onclick=\"window.print()\">Print</button></div></div>")
+    b.safe(keel.web.document.html(inv, who, lines, today, false))
+    keel.web.page.site_foot(mut b, "Rendered and stored by the same process.")
+    keel.web.page.end(mut b)
+    http.Response.html(200u16, b.finish())
+}
+
+/// The same invoice as a PDF, so a client can file it.
+pub fn public_invoice_pdf(req: http.Request) -> http.Response needs { sql.Db } {
+    let token: str = match req.param(0u64) {
+        .Some(v) => v,
+        .None => return http.Response.text(404u16, "not found"),
+    }
+    let found: Option<keel.store.InvoiceRow> = keel.store.invoice_by_token(token) catch {
+        _ => return http.Response.text(503u16, "store unavailable")
+    }
+    let inv: keel.store.InvoiceRow = match found {
+        .Some(v) => v,
+        .None => return http.Response.text(404u16, "not found"),
+    }
+    if inv.status == "draft" { return http.Response.text(404u16, "not found") }
+    keel.web.desk_invoices.render_pdf(inv)
 }

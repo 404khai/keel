@@ -84,3 +84,8 @@ pub fn doc_shell_open(mut b: http.HtmlBuf, title: str) {
     start(mut b, title)
     b.raw("</head><body>")
 }
+
+/// A `303 See Other` to `to`, for a form that finished writing.
+pub fn redirect(to: str) -> http.Response {
+    http.Response { status: 303u16, content_type: "text/plain; charset=utf-8", headers: "Location: ${to}\r\n", body: http.Body.Empty }
+}

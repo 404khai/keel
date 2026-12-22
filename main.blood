@@ -1,26 +1,48 @@
 /// Keel — the studio back office as one binary.
 ///
-/// `keel --port 8080` opens the SQLite store beside the binary, applies its schema and serves
-/// the public site and the admin desk from a single process.
+/// `keel --port 8080` opens the SQLite store beside the binary, applies its schema, prints the
+/// one-time administrator password if the store is new, and serves the public site and the desk
+/// from a single process.
 namespace keel
 
-pub fn main() -> u8 needs { std.sys.Env } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     provide { std.sys.Host } {
         let started: u64 = std.sys.Clock.now()
         let port: u16 = keel.port()
         let code: u8 = try {
             provide { sql.sqlite.Open("./keel.db", .{}) } {
                 keel.db.migrate()?
-                provide { keel.web.site.Site(started) } {
+                keel.web.auth.sweep()
+                keel.announce_first_run()
+                provide { keel.web.app.App(started) } {
                     std.sys.Stdio.write_out("keel ${keel.brand.VERSION} listening on :${port}\n")?
+                    std.sys.Stdio.write_out("  store  ./keel.db (sqlite)\n")?
+                    std.sys.Stdio.write_out("  0 dependencies, 0 child processes\n")?
                     http.serve(port)?
                 }
             }
             0u8
         } catch {
-            _ => 1u8
+            err => {
+                let _ = err
+                let _ = std.sys.Stdio.eprintln("error: keel could not start; is ./keel.db writable and :${port} free?")
+                1u8
+            }
         }
         code
+    }
+}
+
+/// On a brand-new store, create the administrator and print its password exactly once.
+fn announce_first_run() needs { sql.Db, std.sys.Stdio, std.sys.Random, std.sys.Env, std.sys.Clock } {
+    let created: Option<(str, str)> = keel.web.auth.bootstrap()
+    match created {
+        .Some(account) => {
+            let (email, password) = account
+            let banner: str = "\n  The desk is new, so it made an account:\n    email    ${email}\n    password ${password}\n  Write that down; it is not shown again. Change it with KEEL_ADMIN_PASSWORD on a\n  fresh store, or by deleting the users row and restarting.\n\n"
+            let _ = try { std.sys.Stdio.write_out(banner)? } catch { _ => () }
+        },
+        .None => (),
     }
 }
 
