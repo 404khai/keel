@@ -174,6 +174,10 @@ One process, loopback, keep-alive, eight concurrent clients, three seconds, meas
 
 Cold start to the first 200 is about 43 ms, and the binary is 7.0 MB.
 
+## License
+
+MIT — see [LICENSE](LICENSE).
+
 ## Honest notes
 
 - **Blood is pre-alpha.** Pin the seed compiler version; syntax and the standard library move.
