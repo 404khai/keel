@@ -18,7 +18,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                     std.sys.Stdio.write_out("keel ${keel.brand.VERSION} listening on :${port}\n")?
                     std.sys.Stdio.write_out("  store  ./keel.db (sqlite)\n")?
                     std.sys.Stdio.write_out("  0 dependencies, 0 child processes\n")?
-                    http.serve(port)?
+                    keel.serve(port)?
                 }
             }
             0u8
@@ -65,4 +65,14 @@ fn port() -> u16 needs { std.sys.Env } {
     }
     let n: u16 = std.num.parse_u16(chosen) catch { _ => 8080u16 }
     if n == 0u16 { 8080u16 } else { n }
+}
+
+/// Binds every interface and serves. Stopping the process (Ctrl-C, `systemctl stop`,
+/// `docker stop`) ends it directly: SQLite's journal makes an abrupt stop safe, and every write
+/// Keel makes is a single statement or one transaction.
+fn serve(port: u16) -> u8 needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, http.RouteConflict } {
+    let options: http.ServeOptions = http.ServeOptions { addr: http.ANY_ADDR, drain_ms: 2000u64 }
+    std.sys.Stdio.write_out("  bound  0.0.0.0:${port}\n")?
+    http.serve_with(port, options, |_ms: u64| -> http.TickAction { http.TickAction.Continue })?
+    0u8
 }

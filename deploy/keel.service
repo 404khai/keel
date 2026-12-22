@@ -1,0 +1,27 @@
+[Unit]
+Description=Keel — the studio back office
+Documentation=https://github.com/404khai/keel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=keel
+Group=keel
+WorkingDirectory=/var/lib/keel
+ExecStart=/opt/keel/keel --port 8080
+Restart=on-failure
+RestartSec=2
+
+# The store is the only thing that needs to survive a restart.
+ReadWritePaths=/var/lib/keel
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

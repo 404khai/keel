@@ -1,0 +1,60 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang 23
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor --yes -o /usr/share/keyrings/apt-llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/apt-llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/apt-llvm-23.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang-23 lld-23 libclang-rt-23-dev
+          sudo ln -sf /usr/lib/llvm-23/bin/clang /usr/local/bin/clang
+          sudo ln -sf /usr/lib/llvm-23/bin/wasm-ld /usr/local/bin/wasm-ld
+          clang --version
+
+      - name: Install the Blood toolchain
+        run: |
+          git clone --depth 1 https://github.com/anomalyco/blood /tmp/blood
+          sh /tmp/blood/tools/install/install.sh --version 0.0.19
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch packages
+        run: blood pkg fetch
+
+      - name: Check
+        run: blood check
+
+      - name: Test
+        run: blood test
+
+      - name: Build
+        run: blood build keel.main -o build/keel
+
+      - name: Boot it and ask whether it is alive
+        run: |
+          ./build/keel --port 8099 > /tmp/keel.log 2>&1 &
+          for attempt in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8099/healthz > /dev/null; then break; fi
+            sleep 0.25
+          done
+          curl -fsS http://127.0.0.1:8099/healthz
+          curl -fsS http://127.0.0.1:8099/metrics | head -5
+          curl -fsS http://127.0.0.1:8099/ | grep -q "The back office for a studio of one"
+          cat /tmp/keel.log
+          pkill -x keel || true
+
+      - name: Report the binary size
+        run: |
+          size=$(stat -c %s build/keel)
+          echo "keel binary: ${size} bytes ($((size / 1024)) kB)"
+          echo "### keel binary: $((size / 1024)) kB" >> "$GITHUB_STEP_SUMMARY"
