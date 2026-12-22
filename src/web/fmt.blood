@@ -1,0 +1,233 @@
+/// Number and date formatting shared by pages, documents and exports.
+namespace keel.web.fmt
+
+/// `amount` in cents as `1,234.56` (negative amounts as `-1,234.56`).
+pub fn money(cents: i64) -> str {
+    let negative: bool = cents < 0
+    let abs: i64 = if negative { -cents } else { cents }
+    let whole: i64 = abs / 100
+    let frac: i64 = abs % 100
+    let digits: str = ""
+    digits.push_i64(whole)
+    let out: str = ""
+    if negative { out.push("-") }
+    let n: u64 = digits.len()
+    for i in 0..n {
+        out.push_byte(digits.byte(i))
+        let remaining: u64 = n - i - 1u64
+        if remaining > 0 && remaining % 3u64 == 0u64 { out.push(",") }
+    }
+    out.push(".")
+    if frac < 10 { out.push("0") }
+    out.push_i64(frac)
+    out
+}
+
+/// `amount` in cents with the currency code, as an invoice reads it: `USD 1,234.56`.
+pub fn money_with(cents: i64, currency: str) -> str {
+    "${currency} ${money(cents)}"
+}
+
+/// A quantity stored in thousandths as `2`, `1.5` or `0.375`.
+pub fn qty(milli: i64) -> str {
+    let negative: bool = milli < 0
+    let abs: i64 = if negative { -milli } else { milli }
+    let whole: i64 = abs / 1000
+    let frac: i64 = abs % 1000
+    let out: str = ""
+    if negative { out.push("-") }
+    out.push_i64(whole)
+    if frac == 0 { return out }
+    out.push(".")
+    if frac < 10 { out.push("0") }
+    if frac < 100 { out.push("0") }
+    out.push_i64(frac)
+    out
+}
+
+/// A decimal number split at the point, plus whether it carried a leading `-`.
+priv struct Decimal {
+    whole: i64,
+    frac: i64,
+    frac_digits: u64,
+    negative: bool,
+}
+
+fn scan_decimal(text: str, max_frac: u64) -> Option<Decimal> {
+    let trimmed: str = text.trim()
+    if trimmed.len() == 0 { return .None }
+    let negative: bool = trimmed.byte(0u64) == '-'
+    let whole_text: str = ""
+    let frac_text: str = ""
+    let seen_dot: bool = false
+    let frac_digits: u64 = 0
+    for i in 0..trimmed.len() {
+        let c: u8 = trimmed.byte(i)
+        if c == ',' || c == '%' || c == ' ' { continue }
+        if c == '-' || c == '+' {
+            if i != 0u64 { return .None }
+            continue
+        }
+        if c == '.' {
+            if seen_dot { return .None }
+            seen_dot = true
+            continue
+        }
+        if c < '0' || c > '9' { return .None }
+        if seen_dot {
+            if frac_digits >= max_frac { return .None }
+            frac_text.push_byte(c)
+            frac_digits += 1u64
+        } else {
+            whole_text.push_byte(c)
+        }
+    }
+    if whole_text.len() == 0 && frac_text.len() == 0 { return .None }
+    let whole: i64 = if whole_text.len() == 0 { 0 } else { std.text.parse_i64(whole_text) catch { _ => return .None } }
+    let frac: i64 = if frac_text.len() == 0 { 0 } else { std.text.parse_i64(frac_text) catch { _ => return .None } }
+    .Some(Decimal { whole, frac, frac_digits, negative })
+}
+
+/// Parses a quantity such as `2`, `1.5` or `1,250.75` into thousandths, or `None`.
+pub fn parse_qty(text: str) -> Option<i64> {
+    let .Some(parts) = scan_decimal(text, 3u64) else { return .None }
+    let scale: i64 = 1
+    let k: u64 = parts.frac_digits
+    while k < 3u64 { scale *= 10; k += 1 }
+    let value: i64 = parts.whole * 1000 + parts.frac * scale
+    .Some(if parts.negative { -value } else { value })
+}
+
+/// Parses a money amount such as `1250`, `1,250.50` or `USD 12.00` into cents, or `None`.
+pub fn parse_money(text: str) -> Option<i64> {
+    let .Some(parts) = scan_decimal(text, 2u64) else { return .None }
+    let cents: i64 = if parts.frac_digits == 0u64 {
+        0
+    } else if parts.frac_digits == 1u64 {
+        parts.frac * 10
+    } else {
+        parts.frac
+    }
+    let value: i64 = parts.whole * 100 + cents
+    .Some(if parts.negative { -value } else { value })
+}
+
+/// Parses the percentage a person types, `8.25` into basis points `825`.
+pub fn parse_percent(text: str) -> Option<i64> {
+    let trimmed: str = text.trim()
+    if trimmed.len() == 0 { return .Some(0) }
+    let .Some(parts) = scan_decimal(trimmed, 2u64) else { return .None }
+    if parts.whole > 1000 || parts.negative { return .None }
+    let hundredths: i64 = if parts.frac_digits == 0u64 {
+        0
+    } else if parts.frac_digits == 1u64 {
+        parts.frac * 10
+    } else {
+        parts.frac
+    }
+    .Some(parts.whole * 100 + hundredths)
+}
+
+/// Basis points as `8.25%` (`0%` when zero).
+pub fn percent(bps: i64) -> str {
+    if bps == 0 { return "0%" }
+    let whole: i64 = bps / 100
+    let frac: i64 = bps % 100
+    let out: str = ""
+    out.push_i64(whole)
+    if frac == 0 { out.push("%"); return out }
+    out.push(".")
+    if frac < 10 { out.push("0") }
+    out.push_i64(frac)
+    out.push("%")
+    out
+}
+
+/// The date part of an RFC 3339 timestamp as `12 Mar 2026`.
+pub fn pretty_stamp(stamp: str) -> str {
+    if stamp.len() < 10 { return stamp.clone() }
+    let date: str = stamp[0u64..10u64].clone()
+    pretty_iso(date)
+}
+
+/// An ISO date `2026-03-12` as `12 Mar 2026`.
+pub fn pretty_iso(date: str) -> str {
+    if date.len() < 10 { return date.clone() }
+    let year: str = date[0u64..4u64].clone()
+    let month: str = date[5u64..7u64].clone()
+    let day: str = date[8u64..10u64].clone()
+    let name: str = match month {
+        "01" => "Jan",
+        "02" => "Feb",
+        "03" => "Mar",
+        "04" => "Apr",
+        "05" => "May",
+        "06" => "Jun",
+        "07" => "Jul",
+        "08" => "Aug",
+        "09" => "Sep",
+        "10" => "Oct",
+        "11" => "Nov",
+        "12" => "Dec",
+        _ => "???",
+    }
+    let day_text: str = if day.len() == 2u64 && day.byte(0u64) == '0' { day[1u64..2u64].clone() } else { day }
+    "${day_text} ${name} ${year}"
+}
+
+/// Whether `text` is an ISO date the store accepts (`YYYY-MM-DD`).
+pub fn is_iso_date(text: str) -> bool {
+    if text.len() != 10u64 { return false }
+    if text.byte(4u64) != '-' || text.byte(7u64) != '-' { return false }
+    for i in 0..10u64 {
+        if i == 4u64 || i == 7u64 { continue }
+        let c: u8 = text.byte(i)
+        if c < '0' || c > '9' { return false }
+    }
+    let month: i64 = std.text.parse_i64(text[5u64..7u64]) catch { _ => return false }
+    let day: i64 = std.text.parse_i64(text[8u64..10u64]) catch { _ => return false }
+    month >= 1 && month <= 12 && day >= 1 && day <= 31
+}
+
+/// `bytes` as `1.2 MB`, for the binary-size line in the footer.
+pub fn bytes_text(bytes: u64) -> str {
+    if bytes < 1024u64 {
+        let out: str = ""
+        out.push_u64(bytes)
+        out.push(" B")
+        return out
+    }
+    if bytes < 1024u64 * 1024u64 {
+        let out: str = ""
+        out.push_u64(bytes / 1024u64)
+        out.push(" kB")
+        return out
+    }
+    let tenths: u64 = bytes * 10u64 / (1024u64 * 1024u64)
+    let out: str = ""
+    out.push_u64(tenths / 10u64)
+    out.push(".")
+    out.push_u64(tenths % 10u64)
+    out.push(" MB")
+    out
+}
+
+/// Whether `text` is a plausible address: one `@`, a dot in the domain, no spaces.
+pub fn looks_like_email(text: str) -> bool {
+    if text.len() < 6u64 || text.len() > 200u64 { return false }
+    let at: i64 = -1
+    let dots_after_at: u64 = 0u64
+    for i in 0..text.len() {
+        let c: u8 = text.byte(i)
+        if c == ' ' || c == '\t' || c == '\n' || c == '<' || c == '>' { return false }
+        if c == '@' {
+            if at >= 0 { return false }
+            at = i.to_i64()
+        } else if c == '.' && at >= 0 {
+            dots_after_at += 1u64
+        }
+    }
+    if at <= 0 { return false }
+    if at >= text.len().to_i64() - 1i64 { return false }
+    dots_after_at > 0u64 && text.byte(text.len() - 1u64) != '.'
+}

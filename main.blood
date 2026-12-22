@@ -1,0 +1,46 @@
+/// Keel — the studio back office as one binary.
+///
+/// `keel --port 8080` opens the SQLite store beside the binary, applies its schema and serves
+/// the public site and the admin desk from a single process.
+namespace keel
+
+pub fn main() -> u8 needs { std.sys.Env } {
+    provide { std.sys.Host } {
+        let started: u64 = std.sys.Clock.now()
+        let port: u16 = keel.port()
+        let code: u8 = try {
+            provide { sql.sqlite.Open("./keel.db", .{}) } {
+                keel.db.migrate()?
+                provide { keel.web.site.Site(started) } {
+                    std.sys.Stdio.write_out("keel ${keel.brand.VERSION} listening on :${port}\n")?
+                    http.serve(port)?
+                }
+            }
+            0u8
+        } catch {
+            _ => 1u8
+        }
+        code
+    }
+}
+
+/// `--port N` from the command line, else `PORT`, else 8080.
+fn port() -> u16 needs { std.sys.Env } {
+    let raw: str = match std.sys.Env.arg(0u64) {
+        .Some(first) => match std.sys.Env.arg(1u64) {
+            .Some(v) => if first == "--port" { v } else { "" },
+            .None => "",
+        },
+        .None => "",
+    }
+    let chosen: str = if raw.len() > 0u64 {
+        raw
+    } else {
+        match std.sys.Env.var("PORT") {
+            .Some(v) => v,
+            .None => "8080",
+        }
+    }
+    let n: u16 = std.num.parse_u16(chosen) catch { _ => 8080u16 }
+    if n == 0u16 { 8080u16 } else { n }
+}

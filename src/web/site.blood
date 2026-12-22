@@ -1,0 +1,177 @@
+/// The public site: landing page, enquiry form, health, metrics, the stylesheet and the
+/// read-only invoice a client opens from their share link.
+namespace keel.web.site
+
+pub layer Site(move started_ns: u64): http.App needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_endpoint(http.get_route("/"), 0u32)?
+        b.add_endpoint(http.get_route("/contact"), 1u32)?
+        b.add_endpoint(http.post_route("/contact"), 2u32)?
+        b.add_endpoint(http.get_route("/healthz"), 3u32)?
+        b.add_endpoint(http.get_route("/metrics"), 4u32)?
+        b.add_endpoint(http.get_route("/assets/keel.css"), 5u32)?
+        b.add_endpoint(http.get_route("/robots.txt"), 6u32)?
+        b.add_endpoint(http.get_route("/invoice/{token}"), 7u32)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let _ = started_ns
+        if http.unmatched_response(req) is .Some(res) { return res }
+        match req.route_id() {
+            0u32 => landing(),
+            1u32 => contact_page("", "", "", ""),
+            2u32 => submit_contact(req),
+            3u32 => health(),
+            4u32 => metrics(started_ns),
+            5u32 => http.Response.text(200u16, keel.web.assets.CSS.clone()).with_content_type("text/css; charset=utf-8"),
+            6u32 => http.Response.text(200u16, "User-agent: *\nDisallow: /admin\nDisallow: /invoice\n"),
+            7u32 => public_invoice(req),
+            _ => http.Response.text(404u16, "not found"),
+        }
+    }
+}
+
+pub fn landing() -> http.Response {
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(6144u64)
+    keel.web.page.start(mut b, "${keel.brand.NAME} — ${keel.brand.TAGLINE}")
+    keel.web.page.body_open(mut b)
+    keel.web.page.site_nav(mut b)
+    b.raw("<header class=\"hero\"><p class=\"eyebrow\">One binary &middot; zero runtime</p>")
+    b.raw("<h1>The back office for a studio of one.</h1>")
+    b.raw("<p class=\"lede\">")
+    b.text(keel.brand.PITCH)
+    b.raw("</p><div class=\"actions\">")
+    b.raw("<a class=\"btn primary\" href=\"/admin\">Open the desk</a>")
+    b.raw("<a class=\"btn\" href=\"/contact\">Send an enquiry</a>")
+    b.raw("</div></header>")
+    b.raw("<section class=\"cols\">")
+    feature(mut b, "Invoices that leave as documents", "Line items, quantities, tax and a due date. Each invoice has a share link a client can open, and the same page prints — or downloads as a PDF the server writes itself.")
+    feature(mut b, "A client book that stays small", "Names, companies, addresses, a note. No pipeline, no stages to configure, nothing to learn before the first invoice goes out.")
+    feature(mut b, "An enquiry inbox you own", "The contact form on this site posts to this process. Every enquiry lands in the same SQLite file as the invoices — no third-party script, no export to fetch.")
+    b.raw("</section>")
+    b.raw("<div class=\"strip\"><div class=\"strip-inner\"><div>")
+    b.raw("<h2 style=\"font-family:var(--serif);font-size:26px;font-weight:500;letter-spacing:-0.02em;margin-bottom:12px\">Deploy is a copy.</h2>")
+    b.raw("<p class=\"muted\">The whole product is one process with no runtime beside it. The machine below is the binary booting with nothing installed but the binary.</p>")
+    b.raw("</div><div class=\"terminal\">")
+    b.raw("scp keel studio:~/<br>")
+    b.raw("<span class=\"k\">./keel</span> --port 8080<br>")
+    b.raw("<span class=\"d\">keel ${keel.brand.VERSION} listening on :8080</span><br>")
+    b.raw("<span class=\"d\">store ./keel.db (sqlite)</span><br>")
+    b.raw("<span class=\"d\">0 dependencies, 0 child processes</span>")
+    b.raw("</div></div></div>")
+    b.raw("<section class=\"section\" id=\"how\" style=\"padding-top:56px\"><h2>How it works</h2><div class=\"cols\" style=\"padding:0\">")
+    feature(mut b, "1. Ship one file", "`blood build` writes one static binary: server, stylesheet, templates and the SQLite engine inside it.")
+    feature(mut b, "2. Boot it anywhere", "No container, no runtime, no node_modules. Copy it onto a box and start it; the store is one file beside it.")
+    feature(mut b, "3. Work in the browser", "Invoices, the client book and the enquiry inbox. Every page is rendered here and sent as HTML.")
+    b.raw("</div></section>")
+    keel.web.page.site_foot(mut b, "Rendered by the same process that stores it.")
+    keel.web.page.end(mut b)
+    http.Response.html(200u16, b.finish())
+}
+
+fn feature(mut b: http.HtmlBuf, title: str, body: str) {
+    b.raw("<div class=\"feature\"><h3>")
+    b.text(title)
+    b.raw("</h3><p>")
+    b.text(body)
+    b.raw("</p></div>")
+}
+
+pub fn contact_page(name: str, email: str, message: str, problem: str) -> http.Response {
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(3072u64)
+    keel.web.page.start(mut b, "Contact — ${keel.brand.NAME}")
+    keel.web.page.body_open(mut b)
+    keel.web.page.site_nav(mut b)
+    b.raw("<main class=\"contact\"><h1 style=\"font-family:var(--serif);font-weight:500;font-size:34px;letter-spacing:-0.02em;margin-bottom:8px\">Tell us what you need built.</h1>")
+    b.raw("<p class=\"muted\" style=\"margin-bottom:26px\">A short note is enough. Replies come from a person, usually within two days.</p>")
+    keel.web.page.notice(mut b, problem, false)
+    b.raw("<form method=\"post\" action=\"/contact\" class=\"card\">")
+    b.raw("<div class=\"field\"><label for=\"name\">Your name</label><input id=\"name\" name=\"name\" type=\"text\" required maxlength=\"120\" value=\"")
+    b.text(name)
+    b.raw("\"></div>")
+    b.raw("<div class=\"field\"><label for=\"email\">Email</label><input id=\"email\" name=\"email\" type=\"email\" required maxlength=\"200\" value=\"")
+    b.text(email)
+    b.raw("\"></div>")
+    b.raw("<div class=\"field\"><label for=\"message\">What do you have in mind?</label><textarea id=\"message\" name=\"message\" required maxlength=\"4000\">")
+    b.text(message)
+    b.raw("</textarea></div>")
+    b.raw("<div style=\"position:absolute;left:-9999px\" aria-hidden=\"true\"><label for=\"company_site\">Company site</label><input id=\"company_site\" name=\"company_site\" type=\"text\" tabindex=\"-1\" autocomplete=\"off\"></div>")
+    b.raw("<button class=\"btn primary\" type=\"submit\">Send the note</button>")
+    b.raw("</form>")
+    keel.web.page.site_foot(mut b, "Stored in the studio's own database.")
+    keel.web.page.end(mut b)
+    http.Response.html(200u16, b.finish())
+}
+
+fn submit_contact(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } {
+    let raw: [u8] = req.body_bytes()
+    let body: str = std.bytes.to_str(raw) catch { _ => return contact_page("", "", "", "That form did not arrive in one piece. Try again.") }
+    let pairs: Vec<(str, str)> = http.Form.parse(body)
+    let honeypot: str = http.Form.get_cloned(pairs, "company_site") ?? ""
+    let name: str = (http.Form.get_cloned(pairs, "name") ?? "").trim()
+    let email: str = (http.Form.get_cloned(pairs, "email") ?? "").trim()
+    let message: str = (http.Form.get_cloned(pairs, "message") ?? "").trim()
+    if honeypot.len() > 0 {
+        return contact_page("", "", "", "Thanks — your note arrived.")
+    }
+    if name.len() == 0 || name.len() > 120u64 {
+        return contact_page(name, email, message, "A name helps us reply.")
+    }
+    if !keel.web.fmt.looks_like_email(email) {
+        return contact_page(name, email, message, "That email address does not look complete.")
+    }
+    if message.len() < 4u64 || message.len() > 4000u64 {
+        return contact_page(name, email, message, "Add a sentence or two about the work.")
+    }
+    let now: str = keel.db.now()
+    let agent: str = req.header("User-Agent") ?? ""
+    let clipped: str = if agent.len() > 200u64 { agent[0u64..200u64].clone() } else { agent }
+    let _ = sql"INSERT INTO leads(name, email, message, created_at, user_agent) VALUES($name, $email, $message, $now, $clipped)".exec() catch {
+        _ => return contact_page(name, email, message, "The store refused that note. Try again in a moment."),
+    }
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(2048u64)
+    keel.web.page.start(mut b, "Thank you — ${keel.brand.NAME}")
+    keel.web.page.body_open(mut b)
+    keel.web.page.site_nav(mut b)
+    b.raw("<main class=\"contact\"><h1 style=\"font-family:var(--serif);font-weight:500;font-size:34px;margin-bottom:10px\">Thank you.</h1>")
+    b.raw("<p class=\"muted\">Your note is in the studio's database now. You will hear back at ")
+    b.text(email)
+    b.raw(".</p><p style=\"margin-top:24px\"><a class=\"btn\" href=\"/\">Back to the site</a></p></main>")
+    keel.web.page.site_foot(mut b, "Nothing left this process.")
+    keel.web.page.end(mut b)
+    http.Response.html(201u16, b.finish())
+}
+
+fn health() -> http.Response needs { sql.Db } {
+    let probe: Option<i64> = sql"SELECT 1".scalar_opt<i64>() catch { _ => return http.Response.text(503u16, "store unavailable\n") }
+    match probe {
+        .Some(_) => http.Response.text(200u16, "ok\n"),
+        .None => http.Response.text(503u16, "store unavailable\n"),
+    }
+}
+
+@derive(sql.Row)
+priv struct StatusCount {
+    status: str,
+    n: i64,
+}
+
+fn metrics(started_ns: u64) -> http.Response needs { sql.Db, std.sys.Clock } {
+    let elapsed_ns: u64 = std.sys.Clock.now() - started_ns
+    let out: str = ""
+    out.push("# HELP keel_up_seconds Seconds this process has been serving.\n# TYPE keel_up_seconds gauge\nkeel_up_seconds ${elapsed_ns / 1000000000u64}\n")
+    out.push("# HELP keel_invoices Invoices by status.\n# TYPE keel_invoices gauge\n")
+    let statuses: Vec<StatusCount> = sql"SELECT status, count(*) as n FROM invoices GROUP BY status".query_as<StatusCount>() catch { _ => [] }
+    for row in statuses {
+        out.push("keel_invoices{status=\"${row.status}\"} ${row.n}\n")
+    }
+    let leads: i64 = sql"SELECT count(*) FROM leads".scalar<i64>() catch { _ => 0 }
+    out.push("# HELP keel_leads_total Enquiries received through the public form.\n# TYPE keel_leads_total counter\nkeel_leads_total ${leads}\n")
+    out.push("# HELP keel_build_info Build identity, always 1.\n# TYPE keel_build_info gauge\nkeel_build_info{name=\"${keel.brand.NAME}\",version=\"${keel.brand.VERSION}\"} 1\n")
+    http.Response.text(200u16, out).with_content_type("text/plain; version=0.0.4; charset=utf-8")
+}
+
+fn public_invoice(req: http.Request) -> http.Response needs { sql.Db } {
+    let _ = req
+    http.Response.text(404u16, "not found")
+}

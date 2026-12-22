@@ -1,0 +1,19 @@
+# Blood's staged store and per-machine caches
+.blood/
+*.blood-cache
+
+# build output
+build/
+target/
+/dist/
+/keel
+
+# the SQLite store and its side files — a working database is state, not source
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# local environment
+.env
+.env.*

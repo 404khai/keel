@@ -1,0 +1,17 @@
+/// The product's identity. Renaming the product is a change to this file only: every page,
+/// document, header and metric reads these constants instead of spelling the name itself.
+namespace keel.brand
+
+/// The product name as it appears in the UI, page titles, PDFs and the email default.
+pub const NAME: str = "Keel"
+
+/// One line under the name.
+pub const TAGLINE: str = "Invoices, clients and leads in one file."
+
+/// The sentence the landing page leads with.
+pub const PITCH: str = "The back office for a studio of one — invoicing, clients and an inbox for enquiries — shipped as a single binary with no runtime to patch."
+
+pub const VERSION: str = "0.1.0"
+
+/// Colour of the accent bar in documents the server writes itself (invoices, PDFs).
+pub const ACCENT_HEX: str = "1f3a5f"

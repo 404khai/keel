@@ -1,0 +1,86 @@
+/// Document scaffolding: the one place a page starts and ends, the site chrome and the app rail.
+namespace keel.web.page
+
+/// Opens an HTML document with `title`, and the shared stylesheet.
+pub fn start(mut b: http.HtmlBuf, title: str) {
+    b.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">")
+    b.raw("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+    b.raw("<meta name=\"color-scheme\" content=\"light\">")
+    b.raw("<title>")
+    b.text(title)
+    b.raw("</title><link rel=\"stylesheet\" href=\"/assets/keel.css\">")
+}
+
+/// Closes the `<head>` and opens `<body>`.
+pub fn body_open(mut b: http.HtmlBuf) {
+    b.raw("</head><body>")
+}
+
+pub fn end(mut b: http.HtmlBuf) {
+    b.raw("</body></html>")
+}
+
+/// The marketing site's top bar.
+pub fn site_nav(mut b: http.HtmlBuf) {
+    b.raw("<nav class=\"site-nav\"><a class=\"brand\" href=\"/\"><span class=\"mark\">")
+    b.text(keel.brand.NAME)
+    b.raw("</span></a><div class=\"row\"><a class=\"btn ghost small\" href=\"/#how\">How it works</a>")
+    b.raw("<a class=\"btn ghost small\" href=\"/contact\">Contact</a>")
+    b.raw("<a class=\"btn small\" href=\"/admin\">Sign in</a></div></nav>")
+}
+
+/// `active` is the nav key of the current page (`invoices`, `clients`, `leads`, `` for the
+/// dashboard), so the rail can mark it.
+pub fn rail(mut b: http.HtmlBuf, active: str, email: str) {
+    b.raw("<aside class=\"rail\"><a class=\"brand\" href=\"/admin\"><span class=\"mark\">")
+    b.text(keel.brand.NAME)
+    b.raw("</span></a><div class=\"nav\">")
+    b.raw("<span class=\"group\">Desk</span>")
+    rail_link(mut b, "/admin", "Dashboard", "dashboard", active)
+    rail_link(mut b, "/admin/invoices", "Invoices", "invoices", active)
+    rail_link(mut b, "/admin/clients", "Clients", "clients", active)
+    rail_link(mut b, "/admin/leads", "Enquiries", "leads", active)
+    b.raw("<span class=\"group\">Public</span>")
+    b.raw("<a href=\"/\" target=\"_blank\">Website</a>")
+    b.raw("<a href=\"/contact\" target=\"_blank\">Enquiry form</a>")
+    b.raw("</div><div class=\"foot\">")
+    b.text("Signed in as ")
+    b.text(email)
+    b.raw("<br><form method=\"post\" action=\"/admin/logout\" style=\"margin-top:8px\">")
+    b.raw("<button class=\"btn ghost small\" type=\"submit\">Sign out</button></form>")
+    b.raw("</div></aside>")
+}
+
+fn rail_link(mut b: http.HtmlBuf, href: str, text: str, key: str, active: str) {
+    b.raw("<a")
+    let _ = b.attr("href", href)
+    if key == active { let _ = b.attr("class", "on") }
+    b.raw(">")
+    b.text(text)
+    b.raw("</a>")
+}
+
+/// A one-line message strip above the page content.
+pub fn notice(mut b: http.HtmlBuf, message: str, ok: bool) {
+    if message.len() == 0 { return }
+    b.raw("<div")
+    let _ = b.attr("class", if ok { "notice ok" } else { "notice err" })
+    b.raw(">")
+    b.text(message)
+    b.raw("</div>")
+}
+
+/// The document footer that closes every page.
+pub fn site_foot(mut b: http.HtmlBuf, right_hand: str) {
+    b.raw("<footer class=\"site-foot\"><span>")
+    b.text("${keel.brand.NAME} ${keel.brand.VERSION}")
+    b.raw(" — one binary, no runtime.</span><span>")
+    b.text(right_hand)
+    b.raw("</span></footer>")
+}
+
+/// The `<link>`/`<style>` block for the print-friendly document pages.
+pub fn doc_shell_open(mut b: http.HtmlBuf, title: str) {
+    start(mut b, title)
+    b.raw("</head><body>")
+}
