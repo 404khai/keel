@@ -38,6 +38,10 @@ blood build status.main -o build/signal && ./build/signal --port 8080   # the se
 scripts/new-app.sh ledger                                            # a third, from the same layer
 ```
 
+The second app, on the same platform, with nothing in common but `platform/`:
+
+![The status board](docs/board.png)
+
 ## What the platform gives an app
 
 Everything below is `platform/` — an app that knows nothing about invoices or status pages gets it
