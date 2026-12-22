@@ -1,0 +1,74 @@
+/// The Wasm island: one page, six browser modules and the module itself, all carried inside the
+/// binary. The island is `pkg/ui/web`'s host driving a `ui.App` compiled to wasm32; Blood draws
+/// the frame, the host paints it into a canvas and mirrors each control as a real HTML element for
+/// keyboard and screen-reader access.
+///
+/// The assets never change without a rebuild, so each answer carries a strong `ETag` stamped with
+/// the module's own hash and `Cache-Control: public, no-cache`: a browser may keep them, but must
+/// revalidate, and a rebuilt island (a new stamp) is never served from a stale cache.
+namespace keel.web.island
+
+pub fn page() -> http.Response {
+    http.Response.text(200u16, keel.web.island_assets.PAGE.clone())
+        .with_content_type("text/html; charset=utf-8")
+        .with_added_header("Cache-Control", "no-cache")
+}
+
+/// A browser module by name, `surface.wasm`, or the view source. Anything else is a 404.
+pub fn asset(name: str, req: http.Request) -> http.Response {
+    if name == "surface.wasm" { return wasm(req) }
+    if name == "host.js" { return module(name, keel.web.island_assets.HOST_JS.clone(), req) }
+    if name == "window.js" { return module(name, keel.web.island_assets.WINDOW_JS.clone(), req) }
+    if name == "render.js" { return module(name, keel.web.island_assets.RENDER_JS.clone(), req) }
+    if name == "editor.js" { return module(name, keel.web.island_assets.EDITOR_JS.clone(), req) }
+    if name == "abi.js" { return module(name, keel.web.island_assets.ABI_JS.clone(), req) }
+    if name == "trap.js" { return module(name, keel.web.island_assets.TRAP_JS.clone(), req) }
+    if name == "view.blood" {
+        let body: http.Response = http.Response.text(200u16, keel.web.island_assets.VIEW_SOURCE.clone())
+            .with_content_type("text/plain; charset=utf-8")
+        return tagged(body, "view.blood", req)
+    }
+    http.Response.text(404u16, "not found")
+}
+
+fn etag(name: str) -> str {
+    "\"keel-island-${keel.web.island_assets.STAMP}-${name}\""
+}
+
+/// A 304 when the caller already holds this exact version, otherwise the body with its tag.
+fn tagged(move response: http.Response, name: str, req: http.Request) -> http.Response {
+    let tag: str = etag(name)
+    let seen: str = req.header("If-None-Match") ?? ""
+    let bodyless: http.Response = response.with_added_header("ETag", tag.clone())
+        .with_added_header("Cache-Control", "public, no-cache")
+    if seen == tag {
+        return http.Response.status(304u16)
+            .with_added_header("ETag", tag)
+            .with_added_header("Cache-Control", "public, no-cache")
+    }
+    bodyless
+}
+
+fn module(name: str, move source: str, req: http.Request) -> http.Response {
+    let body: http.Response = http.Response.text(200u16, source)
+        .with_content_type("text/javascript; charset=utf-8")
+    tagged(body, name, req)
+}
+
+/// The module, decompressed from the zlib stream embedded at build time.
+fn wasm(req: http.Request) -> http.Response {
+    let packed_text: [u8] = keel.web.island_assets.WASM_ZLIB_B64
+    let packed: Vec<u8> = std.enc.base64_decode_vec(packed_text, .Standard) catch {
+        _ => return http.Response.text(500u16, "island unavailable"),
+    }
+    let options: std.compress.deflate.Options = std.compress.deflate.Options {
+        max_out: keel.web.island_assets.WASM_RAW_LEN + 1024u64,
+        max_blocks: std.compress.deflate.DEFAULT_MAX_BLOCKS,
+        size_hint: keel.web.island_assets.WASM_RAW_LEN,
+    }
+    let raw: Vec<u8> = std.compress.deflate.inflate_zlib(packed, options) catch {
+        _ => return http.Response.text(500u16, "island unavailable"),
+    }
+    let body: http.Response = http.Response.bytes(200u16, raw).with_content_type("application/wasm")
+    tagged(body, "surface.wasm", req)
+}

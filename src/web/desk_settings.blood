@@ -41,7 +41,7 @@ pub fn save(req: http.Request, session: keel.web.auth.Session) -> http.Response 
         return page(session, "A studio needs a name.", false)
     }
     keel.web.settings.save(name, address, email, terms) catch {
-        _ => return keel.web.ui.failure("The store refused that change."),
+        _ => return keel.web.ui.fault("The store refused that change."),
     }
     keel.web.page.redirect("/admin/settings?saved=1")
 }

@@ -55,7 +55,7 @@ pub fn do_logout(req: http.Request) -> http.Response needs { sql.Db, std.sys.Ran
 
 pub fn dashboard(session: keel.web.auth.Session, flash: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
     let counts: Vec<keel.store.InvoiceCount> = keel.store.invoice_counts() catch {
-        _ => return keel.web.ui.failure("The store could not be read."),
+        _ => return keel.web.ui.fault("The store could not be read."),
     }
     let outstanding: i64 = 0
     let paid: i64 = 0
@@ -117,6 +117,12 @@ pub fn dashboard(session: keel.web.auth.Session, flash: str) -> http.Response ne
         b.raw("</tbody></table>")
     }
     b.raw("</div>")
+    b.raw("<div class=\"card\" style=\"margin-bottom:22px\"><div class=\"card-head\" style=\"padding:0 0 12px;border:0\"><h2>Invoiced by month</h2><span class=\"small muted\">last six months, tax included</span><a class=\"small\" href=\"/admin/chart.png\">PNG</a></div>")
+    b.raw(keel.web.chart.svg(keel.web.desk.chart_bars(), keel.web.desk.chart_currency()))
+    b.raw("</div>")
+    b.raw("<div class=\"card flush\" style=\"margin-bottom:22px\"><div class=\"card-head\"><h2>Pipeline</h2><span class=\"small muted\">a Wasm island · sample figures, real controls</span><a class=\"small\" href=\"/island/\" target=\"_blank\">Open alone</a></div>")
+    b.raw("<iframe src=\"/island/\" title=\"Invoice pipeline, drawn by Blood in Wasm\" loading=\"lazy\" style=\"display:block;width:100%;height:252px;border:0\"></iframe>")
+    b.raw("</div>")
     b.raw("<div class=\"card flush\"><div class=\"card-head\"><h2>Latest enquiries</h2><a class=\"small\" href=\"/admin/leads\">Inbox</a></div>")
     if leads.len() == 0u64 {
         b.raw("<div class=\"empty\">No enquiries yet. The form is at <a href=\"/contact\">/contact</a>.</div>")
@@ -150,3 +156,32 @@ pub fn dashboard(session: keel.web.auth.Session, flash: str) -> http.Response ne
 
 
 
+
+/// The dashboard chart: six months of invoiced money, tax included.
+pub fn chart_bars() -> Vec<keel.web.chart.Bar> needs { sql.Db, std.sys.Clock } {
+    let months: Vec<str> = keel.web.chart.recent_months(keel.db.today(), 6u64)
+    let invoices: Vec<keel.store.InvoiceSummary> = keel.store.invoices_all() catch { _ => [] }
+    keel.web.chart.monthly(invoices, months)
+}
+
+/// The currency the chart is labelled with: the newest invoice's, or USD.
+pub fn chart_currency() -> str needs { sql.Db } {
+    let invoices: Vec<keel.store.InvoiceSummary> = keel.store.invoices_all() catch { _ => [] }
+    let first: keel.store.InvoiceSummary = invoices.get(0u64) catch { _ => return "USD" }
+    first.currency.clone()
+}
+
+/// `/admin/chart.svg`: the same chart the dashboard draws, as a file.
+pub fn chart_svg(session: keel.web.auth.Session) -> http.Response needs { sql.Db, std.sys.Clock } {
+    let _ = session
+    let markup: str = keel.web.chart.svg(chart_bars(), chart_currency())
+    http.Response.text(200u16, markup).with_content_type("image/svg+xml")
+}
+
+/// `/admin/chart.png`: the SVG above, rasterised by `pkg/svg` and encoded by `pkg/image`.
+pub fn chart_png() -> http.Response needs { sql.Db, std.sys.Clock } {
+    match keel.web.chart.png(chart_bars(), chart_currency()) {
+        .Some(bytes) => http.Response.bytes(200u16, bytes).with_content_type("image/png"),
+        .None => http.Response.text(500u16, "could not render the chart"),
+    }
+}

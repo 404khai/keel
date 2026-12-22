@@ -1,0 +1,59 @@
+/// Structured request logging: one JSON object per request on stdout, which is what a container
+/// runtime, journald or a log shipper reads.
+namespace keel.web.log
+
+/// `{"t":…,"id":…,"m":…,"p":…,"s":…,"us":…}` for one finished request.
+pub fn access(id: str, method: str, path: str, status: u16, micros: u64) needs { std.sys.Stdio, std.sys.Clock } {
+    let line: str = ""
+    line.push("{\"t\":\"")
+    line.push(keel.db.now())
+    line.push("\",\"id\":\"")
+    line.push(id)
+    line.push("\",\"m\":\"")
+    line.push(method)
+    line.push("\",\"p\":\"")
+    escape_into(mut line, path)
+    line.push("\",\"s\":")
+    line.push_i64(status.to_i64())
+    line.push(",\"us\":")
+    line.push_u64(micros)
+    line.push("}\n")
+    let _ = std.sys.Stdio.write_out(line) catch { _ => () }
+}
+
+/// `text` with the characters JSON needs escaped, and any byte outside printable ASCII dropped
+/// (a path is logged for humans, never for a parser to reinterpret).
+fn escape_into(mut out: str, text: str) {
+    for i in 0..text.len() {
+        let c: u8 = text.byte(i)
+        if c == '"' {
+            out.push("\\\"")
+        } else if c == '\\' {
+            out.push("\\\\")
+        } else if c < 0x20u8 || c >= 0x7fu8 {
+            out.push("?")
+        } else {
+            out.push_byte(c)
+        }
+    }
+}
+
+/// Six random bytes as hex: enough to correlate a request with its log line and its headers.
+pub fn request_id() -> Option<str> needs { std.sys.Random } {
+    let raw: Vec<u8> = std.sys.Random.bytes(6u64) catch { _ => return .None }
+    .Some(std.enc.hex_str(raw))
+}
+
+/// The method as it is logged.
+pub fn method_text(method: http.Method) -> str {
+    match method {
+        .Get => "GET",
+        .Post => "POST",
+        .Put => "PUT",
+        .Patch => "PATCH",
+        .Delete => "DELETE",
+        .Head => "HEAD",
+        .Options => "OPTIONS",
+        _ => "?",
+    }
+}

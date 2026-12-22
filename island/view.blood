@@ -1,0 +1,142 @@
+/// The Wasm island on the desk dashboard: the invoice pipeline as three bars, drawn by Blood in
+/// Wasm and painted into a canvas by `pkg/ui/web`'s browser host.
+///
+/// `pkg/ui/web`'s host loads a module with **no imports**, so the island cannot read the store:
+/// the figures below are a snapshot of a typical studio and the panel says so. The interaction —
+/// hiding the amounts, folding draft and sent into one outstanding bar, by pointer or the `A` and
+/// `C` keys — is real and runs in the Wasm module.
+namespace preview
+
+const DRAFT_CENTS: i64 = 1260000i64
+const SENT_CENTS: i64 = 4125000i64
+const PAID_CENTS: i64 = 9431000i64
+
+const INK: f32 = 0.08
+const QUIET: f32 = 0.42
+const TRACK: f32 = 0.915
+const ACCENT_A: f32 = 0.12
+const ACCENT_B: f32 = 0.23
+const ACCENT_C: f32 = 0.37
+
+@derive(Copy)
+enum Msg {
+    Amounts,
+    Combine,
+}
+
+struct Model {
+    amounts: bool = true,
+    combined: bool = false,
+}
+
+fn grey(v: f32) -> ui.Color {
+    ui.Color { r: v, g: v, b: v, a: 1.0 }
+}
+
+fn rgb(r: f32, g: f32, b: f32) -> ui.Color {
+    ui.Color { r, g, b, a: 1.0 }
+}
+
+fn money(cents: i64) -> str {
+    let whole: i64 = cents / 100i64
+    let frac: i64 = cents % 100i64
+    let digits: str = ""
+    digits.push_i64(whole)
+    let out: str = "$"
+    for i in 0..digits.len() {
+        out.push_byte(digits.byte(i))
+        let remaining: u64 = digits.len() - i - 1u64
+        if remaining > 0u64 && remaining % 3u64 == 0u64 { out.push(",") }
+    }
+    out.push(".")
+    if frac < 10i64 { out.push("0") }
+    out.push_i64(frac)
+    out
+}
+
+/// A pill that behaves like a switch: brand-filled when on, paper-grey when off, and announced to
+/// a screen reader as a switch because `describe_switch` says so.
+fn toggle<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+    let fill: ui.Style = ui.Style {
+        bg: .Some(if on { rgb(ACCENT_A, ACCENT_B, ACCENT_C) } else { grey(TRACK) }),
+        radius: 12.0,
+        pad: ui.Insets.xy(10.0, 5.0),
+    }
+    let text: ui.Style = ui.Style.plain()
+        .with_font(ui.Font.sized(11.5, ui.FACE_MEDIUM))
+        .with_color(if on { rgb(1.0, 1.0, 1.0) } else { grey(QUIET) })
+    let fill_id: ui.StyleId = v.style(fill)
+    let merged: ui.Style = ui.Style.plain()
+        .with_font(ui.Font.sized(11.5, ui.FACE_MEDIUM))
+        .with_color(if on { rgb(1.0, 1.0, 1.0) } else { grey(QUIET) })
+        .with_pad(ui.Insets.xy(10.0, 5.0))
+        .with_radius(12.0)
+    let merged_id: ui.StyleId = v.style(merged)
+    let _ = fill_id
+    let _ = text
+    v.button_styled(key, label, merged_id, move msg)
+}
+
+/// One row: a name, a bar whose length is its share of `max`, and the amount.
+fn bar(s: Model, mut v: ui.View<Msg>, key: str, label: str, cents: i64, max: i64, tone: ui.Color) {
+    let share: f32 = if max <= 0i64 { 0.0 } else { (cents.to_f64() / max.to_f64()).to_f32() }
+    let width: f32 = 8.0 + share * 268.0
+    let track: ui.StyleId = v.style(ui.Style { bg: .Some(grey(TRACK)), radius: 4.0 })
+    let fill: ui.StyleId = v.style(ui.Style { bg: .Some(tone), radius: 4.0 })
+    let label_style: ui.StyleId = v.style(ui.Style.plain()
+        .with_font(ui.Font.sized(12.0, ui.FACE_REGULAR))
+        .with_color(grey(QUIET)))
+    let value_style: ui.StyleId = v.style(ui.Style.plain()
+        .with_font(ui.Font.sized(12.0, ui.FACE_MEDIUM))
+        .with_color(grey(INK)))
+    v.col(key, ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 4.0 }, |mut v| {
+        v.row("head", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, align: .Center, justify: .SpaceBetween }, |mut v| {
+            v.text("name", label, label_style)
+            if s.amounts { v.text("value", money(cents), value_style) }
+        })
+        v.col("track", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fixed { pt: 8.0 }, style: track }, |mut v| {
+            v.rect("fill", ui.Box { w: ui.Sizing.Fixed { pt: width }, h: ui.Sizing.Fill, style: fill })
+        })
+    })
+}
+
+/// Draws the pipeline from `s`.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: 'a' }, ui.Mods {}, Msg.Amounts)
+    v.key(.Char { ch: 'c' }, ui.Mods {}, Msg.Combine)
+    let outstanding: i64 = DRAFT_CENTS + SENT_CENTS
+    let max: i64 = if outstanding > PAID_CENTS { outstanding } else { PAID_CENTS }
+    let heading: ui.StyleId = v.style(ui.Style.plain()
+        .with_font(ui.Font.sized(13.5, ui.FACE_SEMIBOLD))
+        .with_color(grey(INK)))
+    let caption: ui.StyleId = v.style(ui.Style.plain()
+        .with_font(ui.Font.sized(10.5, ui.FACE_REGULAR))
+        .with_color(grey(0.55)))
+    v.col("pipeline", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, gap: 11.0,
+        pad: ui.Insets.xy(14.0, 12.0) }, |mut v| {
+        v.row("title", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, align: .Center, justify: .SpaceBetween, gap: 8.0 }, |mut v| {
+            v.text("heading", "Invoice pipeline", heading)
+            toggle(mut v, "amounts", if s.amounts { "Amounts on" } else { "Amounts off" }, s.amounts, Msg.Amounts)
+        })
+        if s.combined {
+            bar(s, mut v, "outstanding", "Outstanding", outstanding, max, rgb(0.78, 0.55, 0.22))
+        } else {
+            bar(s, mut v, "draft", "Draft", DRAFT_CENTS, max, grey(0.62))
+            bar(s, mut v, "sent", "Sent", SENT_CENTS, max, rgb(0.78, 0.55, 0.22))
+        }
+        bar(s, mut v, "paid", "Paid", PAID_CENTS, max, rgb(0.18, 0.42, 0.31))
+        v.row("foot", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug, align: .Center, justify: .SpaceBetween, gap: 8.0 }, |mut v| {
+            v.text("note", "draws in Wasm · toggles are real controls", caption)
+            toggle(mut v, "combine", if s.combined { "One bar" } else { "Split" }, s.combined, Msg.Combine)
+        })
+    })
+}
+
+/// Applies `change` to `s` and returns the command sink.
+pub fn on(mut s: Model, move change: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match change {
+        Msg.Amounts => s.amounts = !s.amounts
+        Msg.Combine => s.combined = !s.combined
+    }
+    cmds
+}

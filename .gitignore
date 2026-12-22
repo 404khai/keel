@@ -17,3 +17,6 @@ target/
 # local environment
 .env
 .env.*
+
+# the island's build output (the module itself is embedded in src/web/island_assets.blood)
+/island/out/

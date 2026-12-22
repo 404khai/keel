@@ -24,7 +24,7 @@ pub struct NewForm {
 
 pub fn list(session: keel.web.auth.Session, flash: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
     let rows: Vec<keel.store.InvoiceSummary> = keel.store.invoices_all() catch {
-        _ => return keel.web.ui.failure("The store could not be read."),
+        _ => return keel.web.ui.fault("The store could not be read."),
     }
     let today: str = keel.db.today()
     let b: http.HtmlBuf = http.HtmlBuf.with_capacity(4096u64 + rows.len() * 220u64)
@@ -330,7 +330,7 @@ fn form_from(inv: keel.store.InvoiceRow, lines: Vec<keel.store.LineRow>) -> NewF
 
 pub fn edit_page(session: keel.web.auth.Session, id: i64, problem: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
     let found: Option<keel.store.InvoiceRow> = keel.store.invoice(id) catch {
-        _ => return keel.web.ui.failure("The store could not be read."),
+        _ => return keel.web.ui.fault("The store could not be read."),
     }
     let inv: keel.store.InvoiceRow = match found {
         .Some(v) => v,
@@ -359,17 +359,17 @@ fn random_token() -> Option<str> needs { std.sys.Random } {
 
 pub fn show(session: keel.web.auth.Session, id: i64, flash: str) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
     let found: Option<keel.store.InvoiceRow> = keel.store.invoice(id) catch {
-        _ => return keel.web.ui.failure("The store could not be read."),
+        _ => return keel.web.ui.fault("The store could not be read."),
     }
     let inv: keel.store.InvoiceRow = match found {
         .Some(v) => v,
         .None => return keel.web.ui.not_found_page(),
     }
     let client: keel.store.ClientRow = match keel.store.client(inv.client_id) catch {
-        _ => return keel.web.ui.failure("The client of this invoice is missing."),
+        _ => return keel.web.ui.fault("The client of this invoice is missing."),
     } {
         .Some(v) => v,
-        .None => return keel.web.ui.failure("The client of this invoice is missing."),
+        .None => return keel.web.ui.fault("The client of this invoice is missing."),
     }
     let lines: Vec<keel.store.LineRow> = keel.store.lines_of(id) catch { _ => [] }
     let today: str = keel.db.today()
@@ -423,7 +423,7 @@ pub fn set_status(req: http.Request, session: keel.web.auth.Session, id: i64) ->
     }
     let paid_on: str = if target == "paid" { keel.db.today() } else { "" }
     keel.store.invoice_set_status(id, target, paid_on) catch {
-        _ => return keel.web.ui.failure("The store refused that change."),
+        _ => return keel.web.ui.fault("The store refused that change."),
     }
     keel.web.page.redirect("/admin/invoices/${id}?saved=1")
 }
@@ -433,7 +433,7 @@ pub fn remove(req: http.Request, session: keel.web.auth.Session, id: i64) -> htt
         return keel.web.ui.failure("That form was missing its token. Reload the page and try again.")
     }
     keel.store.invoice_delete(id) catch {
-        _ => return keel.web.ui.failure("The store refused that delete."),
+        _ => return keel.web.ui.fault("The store refused that delete."),
     }
     keel.web.page.redirect("/admin/invoices")
 }
@@ -449,10 +449,10 @@ pub fn pdf(id: i64) -> http.Response needs { sql.Db } {
 }
 
 pub fn render_pdf(inv: keel.store.InvoiceRow) -> http.Response needs { sql.Db } {
-    let client: Option<keel.store.ClientRow> = keel.store.client(inv.client_id) catch { _ => return keel.web.ui.failure("The client of this invoice is missing.") }
+    let client: Option<keel.store.ClientRow> = keel.store.client(inv.client_id) catch { _ => return keel.web.ui.fault("The client of this invoice is missing.") }
     let who: keel.store.ClientRow = match client {
         .Some(v) => v,
-        .None => return keel.web.ui.failure("The client of this invoice is missing."),
+        .None => return keel.web.ui.fault("The client of this invoice is missing."),
     }
     let lines: Vec<keel.store.LineRow> = keel.store.lines_of(inv.id) catch { _ => [] }
     let bytes: Vec<u8> = keel.web.document.pdf(inv.clone(), who, lines)

@@ -150,3 +150,35 @@ test "the desk works end to end with a session and a CSRF token" {
         }
     }
 }
+
+test "a cookie minted here signs in, a tampered or expired one does not" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory } {
+            keel.db.migrate()?
+            provide { keel.web.app.App(0u64) } {
+                let session: keel.web.auth.Session = signed_in()
+                let cookie: str = cookie_header(session)
+                assert cookie.len() > 20u64
+
+                let good: http.TestRes = http.call_req(http.TestReq.get("/admin").header("Cookie", cookie.clone()))
+                assert good.status == 200u16
+
+                // One character of the signature changed: the cookie was not minted here.
+                let dot: u64 = std.text.find(cookie.clone(), ".") catch { _ => 0u64 }
+                assert dot > 0u64
+                let tampered: str = cookie[0u64..dot + 1u64].clone()
+                tampered.push(if cookie.byte(dot + 1u64) == 'a' { "b" } else { "a" })
+                tampered.push(cookie[dot + 2u64..cookie.len()].clone())
+                let forged: http.TestRes = http.call_req(http.TestReq.get("/admin").header("Cookie", tampered))
+                assert forged.status == 303u16
+
+                // The same cookie after the session lapsed: refused, and the row is swept.
+                let _ = sql"UPDATE sessions SET expires_at = '2000-01-01T00:00:00Z'".exec()?
+                let stale: http.TestRes = http.call_req(http.TestReq.get("/admin").header("Cookie", cookie.clone()))
+                assert stale.status == 303u16
+                let left: i64 = sql"SELECT count(*) FROM sessions".scalar<i64>()?
+                assert left == 0i64
+            }
+        }
+    }
+}

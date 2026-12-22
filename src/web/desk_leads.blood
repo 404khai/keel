@@ -3,7 +3,7 @@ namespace keel.web.desk_leads
 
 pub fn list(session: keel.web.auth.Session, flash: str) -> http.Response needs { sql.Db, std.sys.Random, std.sys.Env } {
     let rows: Vec<keel.store.LeadRow> = keel.store.leads_all() catch {
-        _ => return keel.web.ui.failure("The store could not be read."),
+        _ => return keel.web.ui.fault("The store could not be read."),
     }
     let b: http.HtmlBuf = http.HtmlBuf.with_capacity(3072u64 + rows.len() * 420u64)
     keel.web.ui.shell_open(mut b, "Enquiries", "leads", session)

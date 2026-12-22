@@ -3,7 +3,9 @@ namespace keel.web.app
 
 const DESK_FIRST: u32 = 50u32
 
-pub layer App(move started_ns: u64): http.App needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env } {
+pub layer App(move started_ns: u64): http.App needs {
+    sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio,
+} {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_endpoint(http.get_route("/"), 1u32)?
         b.add_endpoint(http.get_route("/contact"), 2u32)?
@@ -13,6 +15,9 @@ pub layer App(move started_ns: u64): http.App needs { sql.Db, std.sys.Clock, std
         b.add_endpoint(http.get_route("/assets/keel.css"), 6u32)?
         b.add_endpoint(http.get_route("/robots.txt"), 7u32)?
         b.add_endpoint(http.get_route("/favicon.svg"), 10u32)?
+        b.add_endpoint(http.get_route("/island"), 13u32)?
+        b.add_endpoint(http.get_route("/island/"), 11u32)?
+        b.add_endpoint(http.get_route("/island/{name}"), 12u32)?
         b.add_endpoint(http.get_route("/invoice/{token}"), 8u32)?
         b.add_endpoint(http.get_route("/invoice/{token}/pdf"), 9u32)?
 
@@ -37,11 +42,29 @@ pub layer App(move started_ns: u64): http.App needs { sql.Db, std.sys.Clock, std
         b.add_endpoint(http.get_route("/admin/leads.csv"), 68u32)?
         b.add_endpoint(http.get_route("/admin/settings"), 69u32)?
         b.add_endpoint(http.post_route("/admin/settings"), 70u32)?
+        b.add_endpoint(http.get_route("/admin/chart.svg"), 74u32)?
+        b.add_endpoint(http.get_route("/admin/chart.png"), 75u32)?
         b.add_endpoint(http.get_route("/admin/invoices/{id}/edit"), 71u32)?
         b.add_endpoint(http.post_route("/admin/invoices/{id}"), 72u32)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
+        let started: u64 = std.sys.Clock.now()
+        let method: str = keel.web.log.method_text(req.method())
+        let path: str = std.bytes.to_str(req.path()) ?? ""
+        let request_id: str = keel.web.log.request_id() ?? ""
+        let response: http.Response = dispatch(mut req, started_ns)
+        keel.web.log.access(request_id.clone(), method, path, response.status, (std.sys.Clock.now() - started) / 1000u64)
+        if request_id.len() == 0u64 { return response }
+        response.with_added_header("X-Request-Id", request_id)
+    }
+}
+
+/// Routes one request to the public site or the desk.
+fn dispatch(mut req: http.Request, started_ns: u64) -> http.Response needs {
+    sql.Db, std.sys.Clock, std.sys.Random, std.sys.Env,
+} {
+    {
         if http.unmatched_response(req) is .Some(res) { return res }
         let id: u32 = req.route_id()
         if id < DESK_FIRST { return public(id, req, started_ns) }
@@ -65,6 +88,12 @@ fn public(id: u32, req: http.Request, started_ns: u64) -> http.Response needs { 
         8u32 => keel.web.site.public_invoice(req),
         9u32 => keel.web.site.public_invoice_pdf(req),
         10u32 => http.Response.text(200u16, keel.web.assets.FAVICON.clone()).with_content_type("image/svg+xml"),
+        11u32 => keel.web.island.page(),
+        13u32 => keel.web.page.redirect("/island/"),
+        12u32 => match req.param(0u64) {
+            .Some(name) => keel.web.island.asset(name, req),
+            .None => http.Response.text(404u16, "not found"),
+        },
         _ => http.Response.text(404u16, "not found"),
     }
 }
@@ -124,6 +153,8 @@ fn desk(id: u32, req: http.Request) -> http.Response needs { sql.Db, std.sys.Clo
             .Some(invoice_id) => keel.web.desk_invoices.edit_page(session, invoice_id, ""),
             .None => keel.web.ui.not_found_page(),
         },
+        74u32 => keel.web.desk.chart_svg(session),
+        75u32 => keel.web.desk.chart_png(),
         72u32 => match keel.web.ui.param_id(req) {
             .Some(invoice_id) => keel.web.desk_invoices.save(req, session, invoice_id),
             .None => keel.web.ui.not_found_page(),

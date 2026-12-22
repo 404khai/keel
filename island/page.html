@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipeline — Wasm island</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #14161a; }
+  #surface { position: relative; height: 208px; border-radius: 10px; overflow: hidden;
+    background: #ffffff; border: 1px solid #e6e1d7; user-select: none; touch-action: pan-y; }
+  canvas, #access, #access-overlay,
+  :is(#access, #access-overlay) button { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  :is(#access, #access-overlay) button { background: none; padding: 0; border: 0; border-radius: 6px; color: transparent; margin: 0; }
+  :is(#access, #access-overlay) button:focus-visible { outline: 1.5px solid #1f3a5f; outline-offset: -5px; border-radius: 12px; }
+  :is(#access, #access-overlay).blood-focus:not(.no-shapes) button:focus-visible { outline: none; }
+  :is(#access, #access-overlay).pointer-focus :is(input, button):focus { outline: none; }
+  :is(#access, #access-overlay) input { position: absolute; top: 0; left: 0; margin: 0; pointer-events: auto;
+    user-select: text; touch-action: auto; background: transparent; border: 0; padding: 0 10px;
+    font: 13px system-ui; color: #14161a; caret-color: #1f3a5f; border-radius: 6px; min-width: 0; outline: none; }
+  #status { display: block; margin: 10px 2px 0; font-size: 11.5px; color: #8a857c; font-variant-numeric: tabular-nums; }
+  #status:empty { display: none; }
+  #error { margin: 8px 2px 0; color: #a33232; font-size: 12px; }
+  #error[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="surface" role="group" aria-label="Invoice pipeline, drawn by Blood in Wasm">
+  <canvas id="back" aria-hidden="true"></canvas>
+  <canvas id="labels" aria-hidden="true"></canvas>
+  <div id="access"></div>
+</div>
+<p id="status">opening…</p>
+<p id="error" role="alert" hidden></p>
+<script type="module" src="./host.js"></script>
+</body>
+</html>
